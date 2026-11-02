@@ -1,4 +1,5 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { Fragment } from "react";
 import { getComponentDef, type Logic4 } from "@chip/engine";
 import { useStore, type GateNode as GateNodeType } from "./store";
 
@@ -6,6 +7,11 @@ export const valueColor = (v: Logic4 | undefined): string =>
   v === 1 ? "#22c55e" : v === 0 ? "#475569" : v === "Z" ? "#94a3b8" : "#f59e0b";
 
 const label = (v: Logic4 | undefined) => (v === undefined ? "?" : String(v));
+
+/** Friendly pin names shown next to the handles (components not listed show no labels). */
+const PIN_LABELS: Record<string, Record<string, string>> = {
+  MUX2: { s: "SEL", d0: "D0", d1: "D1", y: "Y" },
+};
 
 export function GateNode({ id, data }: NodeProps<GateNodeType>) {
   const def = getComponentDef(data.type);
@@ -16,11 +22,17 @@ export function GateNode({ id, data }: NodeProps<GateNodeType>) {
   const outVal = def.outputs[0] ? sim.values[`${id}.${def.outputs[0]}`] : undefined;
   const inVal = sim.values[`${id}.a`];
   const rows = Math.max(def.inputs.length, def.outputs.length, 1);
-  const height = 28 + rows * 22;
+  const height = Math.max(28 + rows * 22, data.type === "MUX2" ? 84 : 0);
   const pos = (i: number, n: number) => `${((i + 1) / (n + 1)) * 100}%`;
 
   const isInput = data.type === "INPUT";
   const isOutput = data.type === "OUTPUT";
+  const pinLabels = PIN_LABELS[data.type] ?? {};
+
+  // Live explanation for the mux: which data input is currently selected.
+  const sel = sim.values[`${id}.s`];
+  const muxNote =
+    data.type !== "MUX2" ? null : sel === 0 ? "picks D0" : sel === 1 ? "picks D1" : "SEL unknown";
 
   return (
     <div
@@ -28,14 +40,20 @@ export function GateNode({ id, data }: NodeProps<GateNodeType>) {
       style={{ height, borderColor: isOutput ? valueColor(inVal) : undefined }}
     >
       {def.inputs.map((p, i) => (
-        <Handle
-          key={p}
-          id={p}
-          type="target"
-          position={Position.Left}
-          style={{ top: pos(i, def.inputs.length), background: valueColor(sim.values[`${id}.${p}`]) }}
-          title={`${id}.${p} = ${label(sim.values[`${id}.${p}`])}`}
-        />
+        <Fragment key={p}>
+          <Handle
+            id={p}
+            type="target"
+            position={Position.Left}
+            style={{ top: pos(i, def.inputs.length), background: valueColor(sim.values[`${id}.${p}`]) }}
+            title={`${id}.${p} = ${label(sim.values[`${id}.${p}`])}`}
+          />
+          {pinLabels[p] && (
+            <span className="pin-label pin-left" style={{ top: pos(i, def.inputs.length) }}>
+              {pinLabels[p]}
+            </span>
+          )}
+        </Fragment>
       ))}
 
       <div className="gate-body">
@@ -55,17 +73,24 @@ export function GateNode({ id, data }: NodeProps<GateNodeType>) {
           </div>
         )}
         {!isInput && !isOutput && <div className="gate-id">{id}</div>}
+        {muxNote && <div className="gate-note">{muxNote}</div>}
       </div>
 
       {def.outputs.map((p, i) => (
-        <Handle
-          key={p}
-          id={p}
-          type="source"
-          position={Position.Right}
-          style={{ top: pos(i, def.outputs.length), background: valueColor(sim.values[`${id}.${p}`]) }}
-          title={`${id}.${p} = ${label(sim.values[`${id}.${p}`])}`}
-        />
+        <Fragment key={p}>
+          <Handle
+            id={p}
+            type="source"
+            position={Position.Right}
+            style={{ top: pos(i, def.outputs.length), background: valueColor(sim.values[`${id}.${p}`]) }}
+            title={`${id}.${p} = ${label(sim.values[`${id}.${p}`])}`}
+          />
+          {pinLabels[p] && (
+            <span className="pin-label pin-right" style={{ top: pos(i, def.outputs.length) }}>
+              {pinLabels[p]}
+            </span>
+          )}
+        </Fragment>
       ))}
     </div>
   );

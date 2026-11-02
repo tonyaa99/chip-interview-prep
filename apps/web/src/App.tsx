@@ -1,8 +1,8 @@
 import { Background, Controls, MiniMap, ReactFlow, type Edge } from "@xyflow/react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { truthTable } from "@chip/engine";
 import { GateNode, valueColor } from "./GateNode";
-import { toCircuit, useStore, type GateNode as GateNodeType } from "./store";
+import { deserialize, serialize, toCircuit, useStore, type GateNode as GateNodeType } from "./store";
 
 const nodeTypes = { gate: GateNode };
 
@@ -11,6 +11,21 @@ const PALETTE: { title: string; types: string[] }[] = [
   { title: "Gates", types: ["BUF", "NOT", "AND", "OR", "NAND", "NOR", "XOR", "XNOR"] },
   { title: "Mux", types: ["MUX2"] },
 ];
+
+/** Hover text for palette buttons. */
+const DESCRIPTIONS: Record<string, string> = {
+  INPUT: "Switch you can toggle: drives 0 or 1",
+  OUTPUT: "LED: shows the value on its input",
+  BUF: "Buffer: output = input (no logic change; used for drive strength and delay)",
+  NOT: "Inverter: output = NOT input",
+  AND: "1 only when both inputs are 1",
+  OR: "1 when at least one input is 1",
+  NAND: "NOT AND: 0 only when both inputs are 1",
+  NOR: "NOT OR: 1 only when both inputs are 0",
+  XOR: "1 when the inputs differ",
+  XNOR: "1 when the inputs are equal",
+  MUX2: "2-to-1 multiplexer: SEL=0 outputs D0, SEL=1 outputs D1",
+};
 
 function halfAdderExample(): { nodes: GateNodeType[]; edges: Edge[] } {
   const n = (id: string, type: string, x: number, y: number, extra = {}): GateNodeType => ({
@@ -73,9 +88,49 @@ function TruthTable() {
   );
 }
 
+function downloadJson(name: string, data: unknown) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export function App() {
-  const { nodes, edges, sim, onNodesChange, onEdgesChange, onConnect, isValidConnection, addNode, load, clear } =
-    useStore();
+  const {
+    nodes, edges, sim, past, future,
+    onNodesChange, onEdgesChange, onConnect, isValidConnection,
+    addNode, load, clear, undo, redo, checkpoint,
+  } = useStore();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+
+  // Ctrl+Z undo, Ctrl+Y / Ctrl+Shift+Z redo.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const k = e.key.toLowerCase();
+      if (k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+      else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); redo(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undo, redo]);
+
+  const onFile = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const snap = deserialize(JSON.parse(await file.text()));
+      load(snap.nodes, snap.edges);
+      setFileError(null);
+    } catch (err) {
+      setFileError(err instanceof Error ? err.message : "Could not read file");
+    }
+    if (fileRef.current) fileRef.current.value = "";
+  };
 
   // Color each wire by the value it carries.
   const styledEdges = useMemo(
@@ -96,7 +151,7 @@ export function App() {
             <h2>{g.title}</h2>
             <div className="palette">
               {g.types.map((t) => (
-                <button key={t} onClick={() => addNode(t)}>{t}</button>
+                <button key={t} title={DESCRIPTIONS[t]} onClick={() => addNode(t)}>{t}</button>
               ))}
             </div>
           </section>
@@ -104,9 +159,22 @@ export function App() {
         <section>
           <h2>Workspace</h2>
           <div className="palette">
+            <button onClick={undo} disabled={!past.length} title="Undo (Ctrl+Z)">Undo</button>
+            <button onClick={redo} disabled={!future.length} title="Redo (Ctrl+Y)">Redo</button>
+            <button onClick={() => downloadJson("circuit.json", serialize(nodes, edges))}>Save file</button>
+            <button onClick={() => fileRef.current?.click()}>Open file</button>
             <button onClick={() => { const ex = halfAdderExample(); load(ex.nodes, ex.edges); }}>Half adder example</button>
             <button onClick={clear}>Clear</button>
           </div>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="application/json,.json"
+            hidden
+            onChange={(e) => onFile(e.target.files?.[0])}
+          />
+          {fileError && <p className="muted" style={{ color: "#ef4444" }}>{fileError}</p>}
+          <p className="muted small" style={{ marginTop: 6 }}>Your circuit is also autosaved in this browser.</p>
         </section>
         <section>
           <h2>Truth table</h2>
@@ -137,6 +205,7 @@ export function App() {
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
+          onNodeDragStart={checkpoint}
           isValidConnection={isValidConnection}
           fitView
           colorMode="dark"
