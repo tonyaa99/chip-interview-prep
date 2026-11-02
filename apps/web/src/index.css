@@ -1,0 +1,32 @@
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+
+.app { display: flex; height: 100%; }
+.side { width: 270px; padding: 14px; overflow-y: auto; background: #111827; border-right: 1px solid #1f2937; }
+.canvas { flex: 1; }
+h1 { font-size: 18px; margin: 0 0 12px; }
+h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: #94a3b8; margin: 14px 0 6px; }
+.palette { display: flex; flex-wrap: wrap; gap: 6px; }
+button { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 6px; padding: 5px 9px; cursor: pointer; font-size: 12px; }
+button:hover { background: #334155; }
+
+.muted { color: #94a3b8; font-size: 12px; margin: 4px 0; }
+.small { margin-top: 18px; line-height: 1.5; }
+.issues { margin: 0; padding-left: 16px; font-size: 12px; }
+.issues .warning { color: #f59e0b; }
+.issues .error { color: #ef4444; }
+
+.tt { border-collapse: collapse; font-family: ui-monospace, monospace; font-size: 12px; }
+.tt th, .tt td { padding: 2px 8px; text-align: center; }
+.tt th { color: #94a3b8; border-bottom: 1px solid #334155; }
+.tt .sep { border-left: 1px solid #334155; padding: 0; }
+
+.gate { width: 92px; background: #1e293b; border: 2px solid #475569; border-radius: 8px; position: relative; display: flex; align-items: center; justify-content: center; }
+.gate-input { border-color: #3b82f6; }
+.gate-body { text-align: center; }
+.gate-type { font-weight: 700; font-size: 13px; }
+.gate-id { font-size: 10px; color: #94a3b8; }
+.toggle { margin-top: 2px; min-width: 34px; font-weight: 700; color: #0b1220; }
+.led { margin: 2px auto 0; width: 34px; border-radius: 50%; height: 34px; line-height: 34px; font-weight: 700; color: #0b1220; }
+.react-flow__handle { width: 10px; height: 10px; border: 2px solid #0f172a; }
