@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@chip/challenges": "workspace:*",
     "@chip/engine": "workspace:*",
     "@xyflow/react": "^12.3.0",
     "react": "^18.3.1",

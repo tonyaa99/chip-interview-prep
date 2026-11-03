@@ -1,0 +1,274 @@
+import { getComponentDef, type Circuit } from "@chip/engine";
+import { explanations } from "./explanations";
+import type { Challenge, Goal, StartCircuit } from "./types";
+
+// ---- small builders so levels read like schematics ----
+
+/** Wires are "src>dst.pin" (src uses its first output pin), e.g. "A>g1.a". */
+function build(comps: [id: string, type: string][], wires: string[]): Circuit {
+  const typeOf = new Map(comps);
+  return {
+    components: comps.map(([id, type]) => ({ id, type })),
+    wires: wires.map((w) => {
+      const [src, dst] = w.split(">") as [string, string];
+      const [dc, dp] = dst.split(".") as [string, string];
+      const outPin = getComponentDef(typeOf.get(src)!)!.outputs[0]!;
+      return { from: { comp: src, pin: outPin }, to: { comp: dc, pin: dp } };
+    }),
+  };
+}
+
+/** Attach editor positions to a circuit to make it a loadable start state. */
+function startFrom(circuit: Circuit, pos: Record<string, [number, number]>): StartCircuit {
+  return {
+    version: 1,
+    nodes: circuit.components.map((c) => {
+      const [x, y] = pos[c.id] ?? [300, 100];
+      return { id: c.id, type: c.type, x, y, ...(c.type === "INPUT" ? { value: 0 as const } : {}) };
+    }),
+    edges: circuit.wires.map((w) => ({
+      source: w.from.comp,
+      sourceHandle: w.from.pin,
+      target: w.to.comp,
+      targetHandle: w.to.pin,
+    })),
+  };
+}
+
+/** Full truth table from a function over input bits (first input is the most significant). */
+function table(ins: string[], outs: string[], fn: (bits: number[]) => number[]): Goal {
+  const rows: { in: Record<string, 0 | 1>; out: Record<string, 0 | 1> }[] = [];
+  for (let n = 0; n < 1 << ins.length; n++) {
+    const bits = ins.map((_, i) => (n >> (ins.length - 1 - i)) & 1);
+    const res = fn(bits);
+    rows.push({
+      in: Object.fromEntries(ins.map((k, i) => [k, bits[i] as 0 | 1])),
+      out: Object.fromEntries(outs.map((k, i) => [k, res[i] as 0 | 1])),
+    });
+  }
+  return { kind: "truthTable", rows };
+}
+
+/** Input switches down the left edge, outputs down the right. */
+function ioPositions(ins: string[], outs: string[], outX = 640): Record<string, [number, number]> {
+  const p: Record<string, [number, number]> = {};
+  ins.forEach((id, i) => (p[id] = [40, 40 + i * 100]));
+  outs.forEach((id, i) => (p[id] = [outX, 40 + i * 100 + 40]));
+  return p;
+}
+
+const ALL_GATES = ["BUF", "NOT", "AND", "OR", "NAND", "NOR", "XOR", "XNOR", "MUX2"];
+
+// ---- levels ----
+
+const xorFromNand: Challenge = {
+  id: "xor-from-nand",
+  title: "XOR from NANDs",
+  kind: "implement",
+  roles: ["logic-design"],
+  difficulty: 1,
+  prompt:
+    "NAND is a universal gate: any logic function can be built from it. Build Y = A XOR B using only NAND gates. " +
+    "Fewer gates is better; the classic solution needs just four.",
+  start: startFrom(build([["A", "INPUT"], ["B", "INPUT"], ["Y", "OUTPUT"]], []), ioPositions(["A", "B"], ["Y"])),
+  goal: table(["A", "B"], ["Y"], ([a, b]) => [a! ^ b!]),
+  allowedTypes: ["NAND"],
+  maxGates: 5,
+  par: 4,
+  hints: [
+    "Start with n1 = NAND(A, B).",
+    "Feed n1 into two more NANDs: NAND(A, n1) and NAND(B, n1).",
+    "Combine those two with a final NAND to get Y.",
+  ],
+};
+
+const absorption: Challenge = (() => {
+  const start = build(
+    [["A", "INPUT"], ["B", "INPUT"], ["C", "INPUT"], ["g1", "AND"], ["g2", "AND"], ["g3", "OR"], ["Y", "OUTPUT"]],
+    ["A>g1.a", "B>g1.b", "g1>g2.a", "C>g2.b", "g1>g3.a", "g2>g3.b", "g3>Y.a"],
+  );
+  return {
+    id: "absorption",
+    title: "Redundant logic",
+    kind: "optimize",
+    roles: ["logic-design", "physical"],
+    difficulty: 1,
+    prompt:
+      "This circuit computes Y = (A·B) + (A·B·C). It works, but it wastes area and power. " +
+      "Simplify it to the fewest gates without changing what it does. (Boolean absorption: X + X·Z = X.)",
+    start: startFrom(start, {
+      ...ioPositions(["A", "B", "C"], ["Y"], 720),
+      g1: [240, 40], g2: [420, 130], g3: [570, 70],
+    }),
+    goal: { kind: "equivalent", reference: build([["A", "INPUT"], ["B", "INPUT"], ["C", "INPUT"], ["g", "AND"], ["Y", "OUTPUT"]], ["A>g.a", "B>g.b", "g>Y.a"]) },
+    allowedTypes: ALL_GATES,
+    maxGates: 1,
+    par: 1,
+    hints: [
+      "Look at what C does: when A·B is 1, the whole OR is already 1.",
+      "The result depends only on A and B.",
+    ],
+  };
+})();
+
+const fixHalfAdder: Challenge = (() => {
+  const start = build(
+    [["A", "INPUT"], ["B", "INPUT"], ["x", "XOR"], ["c", "OR"], ["SUM", "OUTPUT"], ["CARRY", "OUTPUT"]],
+    ["A>x.a", "B>x.b", "A>c.a", "B>c.b", "x>SUM.a", "c>CARRY.a"],
+  );
+  return {
+    id: "fix-half-adder",
+    title: "Broken half adder",
+    kind: "debug",
+    roles: ["verification", "post-silicon"],
+    difficulty: 1,
+    prompt:
+      "A half adder should output SUM = A xor B and CARRY = A and B. Someone's version fails in the lab. " +
+      "Toggle the inputs, compare with the truth table, find the faulty gate, and fix it.",
+    start: startFrom(start, { ...ioPositions(["A", "B"], ["SUM", "CARRY"], 560), x: [260, 40], c: [260, 200] }),
+    goal: table(["A", "B"], ["SUM", "CARRY"], ([a, b]) => [a! ^ b!, a! & b!]),
+    allowedTypes: ALL_GATES,
+    maxGates: 2,
+    par: 2,
+    hints: ["SUM is right. Which input combination makes CARRY wrong?", "CARRY should be 1 only when both A and B are 1."],
+  };
+})();
+
+const floatingMux: Challenge = (() => {
+  const start = build(
+    [["S", "INPUT"], ["A", "INPUT"], ["B", "INPUT"], ["m", "MUX2"], ["Y", "OUTPUT"]],
+    ["S>m.s", "A>m.d0", "m>Y.a"],
+  );
+  return {
+    id: "floating-mux",
+    title: "Where does the X come from?",
+    kind: "debug",
+    roles: ["verification", "post-silicon"],
+    difficulty: 1,
+    prompt:
+      "Y should be A when S=0 and B when S=1. In simulation Y shows X (unknown) for some inputs. " +
+      "Find out why and fix it. (An unconnected input reads as X, a classic cause of X-propagation bugs.)",
+    start: startFrom(start, { ...ioPositions(["S", "A", "B"], ["Y"], 560), m: [300, 100] }),
+    goal: table(["S", "A", "B"], ["Y"], ([s, a, b]) => [s ? b! : a!]),
+    allowedTypes: ALL_GATES,
+    maxGates: 1,
+    par: 1,
+    hints: ["Hover the pins or look at the MUX's D0/D1 inputs.", "One data input has no wire."],
+  };
+})();
+
+const majority3: Challenge = {
+  id: "majority3",
+  title: "Majority vote",
+  kind: "implement",
+  roles: ["logic-design"],
+  difficulty: 2,
+  prompt:
+    "Build a 3-input majority gate: Y = 1 when at least two of A, B, C are 1. " +
+    "The sum-of-products form A·B + B·C + A·C takes 5 gates. There is a 4-gate version. Can you find it?",
+  start: startFrom(
+    build([["A", "INPUT"], ["B", "INPUT"], ["C", "INPUT"], ["Y", "OUTPUT"]], []),
+    ioPositions(["A", "B", "C"], ["Y"]),
+  ),
+  goal: table(["A", "B", "C"], ["Y"], ([a, b, c]) => [a! + b! + c! >= 2 ? 1 : 0]),
+  allowedTypes: ["AND", "OR", "NAND", "NOR", "NOT", "XOR", "XNOR"],
+  maxGates: 5,
+  par: 4,
+  hints: [
+    "Majority = A·B + C·(A + B).",
+    "If A and B are both 1, the answer is 1. Otherwise C breaks the tie when exactly one of A, B is 1.",
+  ],
+};
+
+const fullAdder: Challenge = {
+  id: "full-adder",
+  title: "Full adder",
+  kind: "implement",
+  roles: ["logic-design"],
+  difficulty: 2,
+  prompt:
+    "Build a 1-bit full adder: SUM = A xor B xor CIN, COUT = carry out of A + B + CIN. " +
+    "A good solution uses 5 gates (two XOR, two AND, one OR).",
+  start: startFrom(
+    build([["A", "INPUT"], ["B", "INPUT"], ["CIN", "INPUT"], ["SUM", "OUTPUT"], ["COUT", "OUTPUT"]], []),
+    ioPositions(["A", "B", "CIN"], ["SUM", "COUT"]),
+  ),
+  goal: table(["A", "B", "CIN"], ["SUM", "COUT"], ([a, b, c]) => {
+    const t = a! + b! + c!;
+    return [t & 1, t >> 1];
+  }),
+  // No MUX2: a mux-based carry solves it in 3 parts, which would make "5 gates" misleading.
+  allowedTypes: ["BUF", "NOT", "AND", "OR", "NAND", "NOR", "XOR", "XNOR"],
+  maxGates: 6,
+  par: 5,
+  hints: [
+    "Two half adders plus an OR: first add A and B, then add CIN to that sum.",
+    "COUT = (A·B) + (CIN·(A xor B)).",
+  ],
+};
+
+const mux4: Challenge = (() => {
+  const ins = ["S0", "S1", "D0", "D1", "D2", "D3"];
+  const reference = build(
+    [["S0", "INPUT"], ["S1", "INPUT"], ["D0", "INPUT"], ["D1", "INPUT"], ["D2", "INPUT"], ["D3", "INPUT"],
+     ["m0", "MUX2"], ["m1", "MUX2"], ["m2", "MUX2"], ["Y", "OUTPUT"]],
+    ["S0>m0.s", "D0>m0.d0", "D1>m0.d1", "S0>m1.s", "D2>m1.d0", "D3>m1.d1", "S1>m2.s", "m0>m2.d0", "m1>m2.d1", "m2>Y.a"],
+  );
+  return {
+    id: "mux4",
+    title: "4:1 mux from 2:1 muxes",
+    kind: "implement",
+    roles: ["logic-design"],
+    difficulty: 2,
+    prompt:
+      "Build a 4-to-1 multiplexer from 2-to-1 muxes only. Y = D0, D1, D2 or D3 depending on {S1, S0} " +
+      "(00, 01, 10, 11). Use as few muxes as possible.",
+    start: startFrom(build([...ins.map((i): [string, string] => [i, "INPUT"]), ["Y", "OUTPUT"]], []), ioPositions(ins, ["Y"], 700)),
+    goal: { kind: "equivalent", reference },
+    allowedTypes: ["MUX2"],
+    maxGates: 3,
+    par: 3,
+    hints: [
+      "Use two muxes to pick between (D0, D1) and (D2, D3), both selected by S0.",
+      "Then a third mux, selected by S1, picks between those two results.",
+    ],
+  };
+})();
+
+const balanceTree: Challenge = (() => {
+  const start = build(
+    [["A", "INPUT"], ["B", "INPUT"], ["C", "INPUT"], ["D", "INPUT"], ["g1", "AND"], ["g2", "AND"], ["g3", "AND"], ["Y", "OUTPUT"]],
+    ["A>g1.a", "B>g1.b", "g1>g2.a", "C>g2.b", "g2>g3.a", "D>g3.b", "g3>Y.a"],
+  );
+  return {
+    id: "balance-tree",
+    title: "Shorten the critical path",
+    kind: "optimize",
+    roles: ["physical", "logic-design"],
+    difficulty: 2,
+    prompt:
+      "Y = A·B·C·D is built as a chain of three AND gates, so the signal from A passes through 3 gates. " +
+      "Restructure it so no path is longer than 2 gates. Total gate count can stay the same. " +
+      "(Timing is limited by the longest path, so balancing a tree is a standard physical-design fix.)",
+    start: startFrom(start, { ...ioPositions(["A", "B", "C", "D"], ["Y"], 720), g1: [240, 40], g2: [400, 110], g3: [560, 180] }),
+    goal: { kind: "equivalent", reference: build([["A", "INPUT"], ["B", "INPUT"], ["C", "INPUT"], ["D", "INPUT"], ["g1", "AND"], ["g2", "AND"], ["g3", "AND"], ["Y", "OUTPUT"]], ["A>g1.a", "B>g1.b", "C>g2.a", "D>g2.b", "g1>g3.a", "g2>g3.b", "g3>Y.a"]) },
+    allowedTypes: ["AND"],
+    maxGates: 3,
+    maxDepth: 2,
+    par: 3,
+    hints: ["AND is associative: (A·B)·(C·D) equals ((A·B)·C)·D.", "Combine two pairs first, then combine the results."],
+  };
+})();
+
+export const challenges: Challenge[] = [
+  xorFromNand,
+  absorption,
+  fixHalfAdder,
+  floatingMux,
+  majority3,
+  fullAdder,
+  mux4,
+  balanceTree,
+].map((c) => ({ ...c, explanation: explanations[c.id] ?? [] }));
+
+export const getChallenge = (id: string): Challenge | undefined => challenges.find((c) => c.id === id);

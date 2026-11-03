@@ -17,6 +17,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@chip/challenges':
+        specifier: workspace:*
+        version: link:../../packages/challenges
       '@chip/engine':
         specifier: workspace:*
         version: link:../../packages/engine
@@ -45,6 +48,12 @@ importers:
       vite:
         specifier: ^5.4.0
         version: 5.4.21
+
+  packages/challenges:
+    dependencies:
+      '@chip/engine':
+        specifier: workspace:*
+        version: link:../engine
 
   packages/engine: {}
 

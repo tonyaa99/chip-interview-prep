@@ -1,6 +1,8 @@
 import { Background, Controls, MiniMap, ReactFlow, type Edge } from "@xyflow/react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { challenges, getChallenge } from "@chip/challenges";
 import { getComponentDef, truthTable } from "@chip/engine";
+import { ChallengePanel, LevelList } from "./ChallengePanel";
 import { GateNode, valueColor } from "./GateNode";
 import { Waveform } from "./Waveform";
 import { deserialize, serialize, toCircuit, useStore, type GateNode as GateNodeType } from "./store";
@@ -130,7 +132,10 @@ export function App() {
     nodes, edges, sim, past, future,
     onNodesChange, onEdgesChange, onConnect, isValidConnection,
     addNode, load, clear, undo, redo, checkpoint, tickClock, resetSim,
+    mode, challengeId, enterSandbox, enterChallenge,
   } = useStore();
+  const challenge = mode === "challenge" && challengeId ? getChallenge(challengeId) : undefined;
+  const groups = challenge ? [{ title: "Parts", types: challenge.allowedTypes }] : PALETTE;
   const fileRef = useRef<HTMLInputElement>(null);
   const [running, setRunning] = useState(false);
   const [speedMs, setSpeedMs] = useState(600);
@@ -183,8 +188,21 @@ export function App() {
   return (
     <div className="app">
       <aside className="side">
-        <h1>Logic Sandbox</h1>
-        {PALETTE.map((g) => (
+        <h1>Logic Lab</h1>
+        <div className="tabs">
+          <button className={mode === "sandbox" ? "on" : ""} onClick={() => { setRunning(false); enterSandbox(); }}>
+            Sandbox
+          </button>
+          <button
+            className={mode === "challenge" ? "on" : ""}
+            onClick={() => { setRunning(false); enterChallenge(challengeId ?? challenges[0]!.id); }}
+          >
+            Challenges
+          </button>
+        </div>
+        {mode === "challenge" && <LevelList />}
+        {mode === "challenge" && <ChallengePanel />}
+        {groups.map((g) => (
           <section key={g.title}>
             <h2>{g.title}</h2>
             <div className="palette">
@@ -200,10 +218,10 @@ export function App() {
             <button onClick={undo} disabled={!past.length} title="Undo (Ctrl+Z)">Undo</button>
             <button onClick={redo} disabled={!future.length} title="Redo (Ctrl+Y)">Redo</button>
             <button onClick={() => downloadJson("circuit.json", serialize(nodes, edges))}>Save file</button>
-            <button onClick={() => fileRef.current?.click()}>Open file</button>
-            <button onClick={() => { const ex = halfAdderExample(); load(ex.nodes, ex.edges); }}>Half adder example</button>
-            <button onClick={() => { const ex = toggleFlopExample(); load(ex.nodes, ex.edges); }}>Toggle flop example</button>
-            <button onClick={clear}>Clear</button>
+            {!challenge && <button onClick={() => fileRef.current?.click()}>Open file</button>}
+            {!challenge && <button onClick={() => { const ex = halfAdderExample(); load(ex.nodes, ex.edges); }}>Half adder example</button>}
+            {!challenge && <button onClick={() => { const ex = toggleFlopExample(); load(ex.nodes, ex.edges); }}>Toggle flop example</button>}
+            {!challenge && <button onClick={clear}>Clear</button>}
           </div>
           <input
             ref={fileRef}
@@ -213,9 +231,11 @@ export function App() {
             onChange={(e) => onFile(e.target.files?.[0])}
           />
           {fileError && <p className="muted" style={{ color: "#ef4444" }}>{fileError}</p>}
-          <p className="muted small" style={{ marginTop: 6 }}>Your circuit is also autosaved in this browser.</p>
+          <p className="muted small" style={{ marginTop: 6 }}>
+            {challenge ? "Your work on each challenge is autosaved." : "Your circuit is also autosaved in this browser."}
+          </p>
         </section>
-        <section>
+        {!challenge && <section>
           <h2>Clock</h2>
           <div className="clockbar">
             <button onClick={tickClock} disabled={!hasClock || running} title="Toggle every clock once (half a period)">
@@ -234,7 +254,7 @@ export function App() {
               onChange={(e) => setSpeedMs(Number(e.target.value))} />
           </div>
           {!hasClock && <p className="muted">Add a CLOCK to enable.</p>}
-        </section>
+        </section>}
         <section>
           <h2>Truth table</h2>
           <TruthTable />

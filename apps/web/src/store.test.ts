@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { deserialize, serialize, useStore } from "./store";
+import { getChallenge, grade } from "@chip/challenges";
+import { deserialize, serialize, toCircuit, useStore } from "./store";
 
 describe("save / load", () => {
   it("round-trips a circuit", () => {
@@ -58,6 +59,42 @@ describe("sequential state in the store", () => {
 
     useStore.getState().resetSim(); // back to power-up
     expect(q()).toBe("X");
+  });
+});
+
+describe("challenge mode", () => {
+  it("loads a level's start circuit, grades a fix, and records progress", () => {
+    useStore.getState().enterChallenge("floating-mux");
+    let s = useStore.getState();
+    expect(s.mode).toBe("challenge");
+    expect(s.nodes.map((n) => n.id).sort()).toEqual(["A", "B", "S", "Y", "m"]);
+    expect(s.sim.outputs.Y).toBe(0); // S=0 selects the wired D0, so the bug is hidden...
+    s.toggleInput("S");
+    s = useStore.getState();
+    expect(s.sim.outputs.Y).toBe("X"); // ...until S=1 selects the floating D1
+
+    const ch = getChallenge("floating-mux")!;
+    expect(grade(ch, toCircuit(s.nodes, s.edges)).passed).toBe(false);
+
+    s.onConnect({ source: "B", sourceHandle: "y", target: "m", targetHandle: "d1" });
+    s = useStore.getState();
+    const result = grade(ch, toCircuit(s.nodes, s.edges));
+    expect(result.passed).toBe(true);
+    s.recordResult(ch.id, result);
+    expect(useStore.getState().progress["floating-mux"]).toMatchObject({ passed: true, rating: "optimal", bestGates: 1 });
+
+    // Failing attempts never erase progress.
+    useStore.getState().recordResult(ch.id, { passed: false, checks: [], gateCount: 9, depth: 9 });
+    expect(useStore.getState().progress["floating-mux"]?.bestGates).toBe(1);
+
+    useStore.getState().resetChallenge(); // back to the broken start
+    expect(useStore.getState().edges).toHaveLength(3);
+    useStore.getState().toggleInput("S");
+    expect(useStore.getState().sim.outputs.Y).toBe("X");
+
+    useStore.getState().enterSandbox();
+    expect(useStore.getState().mode).toBe("sandbox");
+    expect(useStore.getState().challengeId).toBeNull();
   });
 });
 

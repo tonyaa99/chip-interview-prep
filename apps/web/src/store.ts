@@ -16,6 +16,7 @@ import {
   type SeqStates,
   type SimResult,
 } from "@chip/engine";
+import { getChallenge, type GradeResult } from "@chip/challenges";
 import { create } from "zustand";
 
 export type GateData = { type: string; value?: 0 | 1 } & Record<string, unknown>;
@@ -113,6 +114,15 @@ interface State {
   checkpoint: () => void;
   undo: () => void;
   redo: () => void;
+  mode: Mode;
+  challengeId: string | null;
+  progress: Record<string, LevelProgress>;
+  enterSandbox: () => void;
+  enterChallenge: (id: string) => void;
+  /** Discard the player's work on the current challenge and reload its starting circuit. */
+  resetChallenge: () => void;
+  /** Persist a graded attempt (only passing results change progress). */
+  recordResult: (id: string, result: GradeResult) => void;
 }
 
 const MAX_HISTORY = 100;
@@ -179,18 +189,41 @@ export function deserialize(json: unknown): Snapshot {
 }
 
 const STORAGE_KEY = "chip-sandbox-v1";
+const PROGRESS_KEY = "chip-progress-v1";
 
-function restore(): Snapshot {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return deserialize(JSON.parse(raw));
-  } catch {
-    /* storage unavailable or corrupt: start empty */
-  }
-  return { nodes: [], edges: [] };
+export type Mode = "sandbox" | "challenge";
+export interface LevelProgress {
+  passed: boolean;
+  rating: "solved" | "optimal";
+  /** Fewest gates used in a passing solution. */
+  bestGates: number;
 }
 
-const initial = restore();
+/** Each sandbox and each challenge keeps its own autosaved circuit. */
+const storageKey = (mode: Mode, challengeId: string | null): string =>
+  mode === "challenge" && challengeId ? `chip-challenge-${challengeId}-v1` : STORAGE_KEY;
+
+function restoreFrom(key: string): Snapshot | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) return deserialize(JSON.parse(raw));
+  } catch {
+    /* storage unavailable or corrupt: fall back */
+  }
+  return null;
+}
+
+function loadProgress(): Record<string, LevelProgress> {
+  try {
+    const raw = localStorage.getItem(PROGRESS_KEY);
+    if (raw) return JSON.parse(raw) as Record<string, LevelProgress>;
+  } catch {
+    /* ignore */
+  }
+  return {};
+}
+
+const initial = restoreFrom(STORAGE_KEY) ?? { nodes: [], edges: [] };
 const initialStep = step(toCircuit(initial.nodes, initial.edges));
 
 export const useStore = create<State>((set, get) => {
@@ -222,6 +255,48 @@ export const useStore = create<State>((set, get) => {
     trace: [sampleOf(initial.nodes, initialStep.result)],
     past: [],
     future: [],
+    mode: "sandbox" as Mode,
+    challengeId: null,
+    progress: loadProgress(),
+
+    enterSandbox: () => {
+      const snap = restoreFrom(STORAGE_KEY) ?? { nodes: [], edges: [] };
+      set({ mode: "sandbox", challengeId: null, past: [], future: [], ...settle(snap.nodes, snap.edges, true) });
+      set({ trace: [sampleOf(get().nodes, get().sim)] });
+    },
+
+    enterChallenge: (id) => {
+      const ch = getChallenge(id);
+      if (!ch) return;
+      const snap = restoreFrom(storageKey("challenge", id)) ?? deserialize(ch.start);
+      set({ mode: "challenge", challengeId: id, past: [], future: [], ...settle(snap.nodes, snap.edges, true) });
+      set({ trace: [sampleOf(get().nodes, get().sim)] });
+    },
+
+    resetChallenge: () => {
+      const ch = get().challengeId ? getChallenge(get().challengeId!) : undefined;
+      if (!ch) return;
+      const snap = deserialize(ch.start);
+      push();
+      set(settle(snap.nodes, snap.edges, true));
+    },
+
+    recordResult: (id, result) => {
+      if (!result.passed || !result.rating) return;
+      const prev = get().progress[id];
+      const better: LevelProgress = {
+        passed: true,
+        rating: prev?.rating === "optimal" || result.rating === "optimal" ? "optimal" : "solved",
+        bestGates: prev ? Math.min(prev.bestGates, result.gateCount) : result.gateCount,
+      };
+      const progress = { ...get().progress, [id]: better };
+      set({ progress });
+      try {
+        localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress));
+      } catch {
+        /* storage unavailable: progress lasts for this session only */
+      }
+    },
 
     checkpoint: push,
 
@@ -336,7 +411,7 @@ useStore.subscribe((s) => {
   if (s.nodes === lastSaved.nodes && s.edges === lastSaved.edges) return;
   lastSaved = { nodes: s.nodes, edges: s.edges };
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(serialize(s.nodes, s.edges)));
+    localStorage.setItem(storageKey(s.mode, s.challengeId), JSON.stringify(serialize(s.nodes, s.edges)));
   } catch {
     /* storage unavailable: ignore */
   }
