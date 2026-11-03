@@ -91,6 +91,16 @@ button.primary:hover:not(:disabled) { background: #1d4ed8; }
 .timing-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; font-size: 12px; }
 .timing-controls select { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 6px; padding: 4px 6px; }
 .small-inline { font-size: 11px; }
+.statediagram { display: flex; flex-wrap: wrap; gap: 16px; padding: 8px 14px 12px; overflow: auto; min-height: 0; }
+.sd-graph { flex: none; }
+.sd-info { flex: 1; min-width: 260px; font-size: 13px; line-height: 1.55; }
+.sd-reset { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-size: 12px; }
+.sd-reset select { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 6px; padding: 3px 6px; }
+.sd-findings { list-style: none; padding: 0; margin: 6px 0 10px; }
+.sd-findings li { margin: 3px 0; }
+.sd-findings .ok { color: #86efac; }
+.sd-findings .bad { color: #fca5a5; }
+.sd-findings .warn { color: #fcd34d; }
 .timing-controls input.mini { width: 56px; background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 6px; padding: 3px 5px; }
 .timing-body { display: flex; padding: 0 12px; }
 .timing-issue { color: #fca5a5; font-size: 12px; padding: 4px 12px; }

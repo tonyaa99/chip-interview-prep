@@ -515,4 +515,131 @@ export const explanations: Record<string, ExplanationSection[]> = {
         "• Lower the clock frequency, which is the fallback when nothing else is possible.",
     },
   ],
+
+  "counter-trap": [
+    {
+      title: "The machine, as a table",
+      body:
+        "The two flip-flops hold the state (F1 F0). On each clock edge the next-state logic computes the next value of both from the current state and the input E. " +
+        "A correct 2-bit counter with enable:",
+      mono: false,
+    },
+    {
+      title: "Correct next-state table",
+      mono: true,
+      body:
+        "  state F1F0 |  E=0   E=1\n" +
+        "  -----------+-----------\n" +
+        "     00      |  00    01\n" +
+        "     01      |  01    10\n" +
+        "     10      |  10    11\n" +
+        "     11      |  11    00      <- wraps around",
+    },
+    {
+      title: "Deriving the logic: toggling is XOR",
+      body:
+        "F0 flips every time E = 1:  F0' = F0 ⊕ E.\n" +
+        "F1 flips when F0 is 1 and E = 1 (a carry from the low bit):  F1' = F1 ⊕ (F0·E).\n\n" +
+        "XOR is the right gate because 'flip a bit when t = 1' means: new = old if t = 0, new = NOT old if t = 1, which is exactly old ⊕ t. " +
+        "(This is how a toggle flip-flop works: Q⁺ = Q ⊕ T.) Gates: one XOR + one AND + one XOR = 3.",
+    },
+    {
+      title: "What the bug does",
+      body:
+        "The lab version uses OR for F1:  F1' = F1 + (F0·E).  OR can set F1 but can never clear it: once F1 = 1 it stays 1 forever.",
+    },
+    {
+      title: "Buggy table (E = 1)",
+      mono: true,
+      body:
+        "  state F1F0 |  E=1\n" +
+        "  -----------+------\n" +
+        "     00      |  01\n" +
+        "     01      |  10\n" +
+        "     10      |  11\n" +
+        "     11      |  10      <- should be 00. F1 stays 1, so we bounce 10 <-> 11 forever",
+    },
+    {
+      title: "How stuck-state analysis finds it",
+      body:
+        "1. List every state and every transition (the tables above). That is the state graph.\n" +
+        "2. Reachable states: walk forward from the reset state 00. Here all four are reachable, so nothing looks wrong.\n" +
+        "3. Recovery: walk the arrows backward from 00 to find every state that can eventually get back to it. In the buggy machine only 00 itself qualifies.\n" +
+        "4. States 01, 10 and 11 are reachable but cannot return: they are traps. The machine leaves the idle state and can never come home.\n\n" +
+        "Open the State diagram tab: the trapped states are drawn in red.",
+    },
+    {
+      title: "Why this bug survives casual testing",
+      body:
+        "For the first few counts the machine behaves exactly like a correct counter (00, 01, 10, 11). " +
+        "A test that stops before the first wrap-around passes. The failure only shows when you run past 11 and expect 00, which is why wrap-around and 'return to idle' are standard cases to cover.",
+    },
+    {
+      title: "Takeaways (verification and post-silicon)",
+      body:
+        "• Safety vs liveness: a safety property says 'nothing bad ever happens'. 'The machine can always get back to idle' is a liveness property, and it is the kind that hangs and lock-ups violate.\n" +
+        "• Reachability alone is not enough. Here every state is reachable, yet three are traps.\n" +
+        "• In practice this is checked with assertions and simulation coverage (did every state and transition get exercised, including wrap-around?), and formally with model checking. 'The chip hangs after N events' bugs in the lab are very often a trap like this one.",
+    },
+  ],
+
+  "unused-state": [
+    {
+      title: "The intended machine and the part nobody specified",
+      mono: true,
+      body:
+        "  state F1F0 |  RUN=0   RUN=1\n" +
+        "  -----------+---------------\n" +
+        "     00      |   00      01\n" +
+        "     01      |   01      10\n" +
+        "     10      |   10      00\n" +
+        "     11      |    ?       ?       <- unused: the specification never says",
+    },
+    {
+      title: "Don't-cares decide the logic",
+      body:
+        "Two flip-flops can store 4 values, but the machine only uses 3. The 4th (11) is a 'don't care': any behavior is allowed there, so whoever derives the logic picks whatever makes it smallest. " +
+        "That choice is invisible in normal operation, because the machine never enters 11.",
+    },
+    {
+      title: "Two ways to fill in state 11 (RUN = 1)",
+      mono: true,
+      body:
+        "  F1 F0 | F1' | F0' with XNOR | F0' with NOR\n" +
+        "   0  0 |  0  |      1       |      1\n" +
+        "   0  1 |  1  |      0       |      0\n" +
+        "   1  0 |  0  |      0       |      0\n" +
+        "   1  1 |  1  |      1       |      0       <- the only row that differs\n\n" +
+        "F1' = F0 works for every row. For F0', the legal rows need 1 for 00 and 0 for 01 and 10. Both XNOR and NOR do that. Only state 11 differs:\n" +
+        "  XNOR sends 11 to 11 (F1'=1, F0'=1): a lock-up, it can never leave.\n" +
+        "  NOR sends 11 to 10 (F1'=1, F0'=0) and from 10 the machine continues 10 → 00: it recovers.",
+    },
+    {
+      title: "Why unused states still matter",
+      body:
+        "Real machines can land in an unused state: flip-flops power up in random states on real silicon, a noise spike or radiation hit can flip a bit (a single-event upset), a reset or clock glitch can corrupt the state, " +
+        "and scan or test modes can load arbitrary values. If the unused state is a lock-up, the chip hangs and only a power cycle fixes it. A 'self-correcting' (safe) FSM sends every unused state back into the legal loop.",
+    },
+    {
+      title: "What the grader checks",
+      body:
+        "1. Legal behavior is unchanged: from every state the reference can reach from 00 (that is 00, 01 and 10), your next states must match for both RUN values. State 11 is free to differ, which is what makes the fix possible.\n" +
+        "2. Every state, including 11, can reach the reset state 00. 'Can reach' means there is some path, so 11 holding while RUN = 0 is fine as long as RUN = 1 leads it home.",
+    },
+    {
+      title: "Several fixes work",
+      body:
+        "• Swap the XNOR for a NOR (3 gates): 11 → 10 → 00. This is the smallest fix.\n" +
+        "• Route 11 straight to 00 using extra gates (next F1 = F0 AND (NOT F1), next F0 = NOR of the two bits): 5 gates, also correct, just bigger.\n" +
+        "In RTL this is the 'default' branch of a state-machine case statement: 'default: state <= IDLE'. Be aware that synthesis tools may optimize an unreachable default away unless you ask for a safe-FSM mode, " +
+        "and one-hot encodings need extra logic to detect illegal combinations (zero hot, or two hot).",
+    },
+    {
+      title: "Takeaways (design and verification interviews)",
+      body:
+        "• Always specify what every unused state does, or prove it cannot be entered.\n" +
+        "• Reachable-from-reset analysis tells you which states are 'legal'; recovery analysis tells you whether the illegal ones are safe.\n" +
+        "• If a design 'works in simulation but hangs on silicon', ask whether power-up or noise could have put it in an unused state.",
+    },
+  ],
 };

@@ -106,6 +106,16 @@ const solutions: Record<string, () => Circuit> = {
     return g.reference; // ((A·B)·C)·D: the late input D enters at the last gate
   },
   "fit-the-clock": () => fitClockWith("B", "C", "D", "F1"),
+  "counter-trap": () => {
+    const g = getChallenge("counter-trap")!.goal;
+    if (g.kind !== "equivalentNextState") throw new Error("expected next-state goal");
+    return g.reference;
+  },
+  "unused-state": () => {
+    const g = getChallenge("unused-state")!.goal;
+    if (g.kind !== "fsmBehavior") throw new Error("expected fsm goal");
+    return g.reference;
+  },
 };
 
 /** Rebuild the fit-the-clock datapath as ((x·y)·z)·w, keeping its flops, inputs and clock. */
@@ -342,6 +352,99 @@ describe("fit-the-clock (flip-flop timing level)", () => {
     const c = toCircuit(ch().start);
     const zeroed: Circuit = { ...c, components: c.components.map((x) => ({ ...x, params: { delay: 0 } })) };
     expect(check(grade(ch(), zeroed), "period").ok).toBe(false);
+  });
+});
+
+describe("state-machine levels", () => {
+  const check = (r: ReturnType<typeof grade>, id: string) => r.checks.find((k) => k.id === id)!;
+
+  it("counter-trap: the start is diagnosed as a trap, naming the states and the reset", () => {
+    const ch = getChallenge("counter-trap")!;
+    const r = grade(ch, toCircuit(ch.start));
+    expect(check(r, "traps").ok).toBe(false);
+    expect(check(r, "traps").detail).toBe("States 01, 10, 11 can never get back to the reset state 00");
+    expect(check(r, "function").ok).toBe(false);
+    expect(r.passed).toBe(false);
+  });
+
+  it("counter-trap: swapping OR for XOR fixes it, and it is the optimal 3-gate answer", () => {
+    const ch = getChallenge("counter-trap")!;
+    const c = toCircuit(ch.start);
+    const fixed: Circuit = { ...c, components: c.components.map((x) => (x.id === "x1" ? { ...x, type: "XOR" } : x)) };
+    const r = grade(ch, fixed);
+    expect(r.passed).toBe(true);
+    expect(r.rating).toBe("optimal");
+  });
+
+  it("counter-trap: a counter that escapes the trap but counts wrongly still fails on function", () => {
+    // F1 next = F1 XOR F0 (ignores E): no trap (it keeps counting), but E no longer enables it.
+    const ch = getChallenge("counter-trap")!;
+    const c = toCircuit(ch.start);
+    const wrong: Circuit = {
+      components: c.components.map((x) => (x.id === "x1" ? { ...x, type: "XOR" } : x)),
+      wires: c.wires.filter((w) => !(w.from.comp === "a0" && w.to.comp === "x1")).concat(W("F0", "q", "x1", "b")),
+    };
+    const r = grade(ch, wrong);
+    expect(check(r, "function").ok).toBe(false);
+    expect(r.passed).toBe(false);
+  });
+
+  it("unused-state: the start is legal but state 11 is a lock-up, and the message says so", () => {
+    const ch = getChallenge("unused-state")!;
+    const r = grade(ch, toCircuit(ch.start));
+    expect(check(r, "function").ok).toBe(true); // every legal move is right
+    expect(check(r, "recover").ok).toBe(false);
+    expect(check(r, "recover").detail).toBe(
+      "State 11 can never get back to the reset state 00 (11 stays put for every input)",
+    );
+    expect(r.passed).toBe(false);
+  });
+
+  it("unused-state: both the 1-gate swap and a bigger '11 goes to 00' redesign pass", () => {
+    const ch = getChallenge("unused-state")!;
+    const base = toCircuit(ch.start);
+    const swap: Circuit = { ...base, components: base.components.map((x) => (x.id === "x" ? { ...x, type: "NOR" } : x)) };
+    const a = grade(ch, swap);
+    expect(a.passed).toBe(true);
+    expect(a.rating).toBe("optimal");
+
+    // 11 -> 00: next F1 = F0 AND (NOT F1), next F0 = NOR(F1, F0). 5 gates.
+    const redesign: Circuit = {
+      components: [
+        ...base.components.filter((x) => x.id !== "x"),
+        { id: "nor", type: "NOR" }, { id: "n", type: "NOT" }, { id: "a", type: "AND" },
+      ],
+      wires: [
+        W("RUN", "y", "m1", "s"), W("F1", "q", "m1", "d0"), W("a", "y", "m1", "d1"), W("m1", "y", "F1", "d"),
+        W("RUN", "y", "m0", "s"), W("F0", "q", "m0", "d0"), W("nor", "y", "m0", "d1"), W("m0", "y", "F0", "d"),
+        W("F1", "q", "nor", "a"), W("F0", "q", "nor", "b"),
+        W("F1", "q", "n", "a"), W("n", "y", "a", "a"), W("F0", "q", "a", "b"),
+        W("CLK", "y", "F1", "clk"), W("CLK", "y", "F0", "clk"),
+        W("F1", "q", "Q1", "a"), W("F0", "q", "Q0", "a"),
+      ],
+    };
+    const b = grade(ch, redesign);
+    expect(b.checks.filter((k) => !k.ok)).toEqual([]);
+    expect(b.gateCount).toBe(5);
+    expect(b.rating).toBe("solved"); // correct, but not the 3-gate par
+  });
+
+  it("unused-state: breaking a legal move is caught with the state, input and next states", () => {
+    const ch = getChallenge("unused-state")!;
+    const base = toCircuit(ch.start);
+    const broken: Circuit = { ...base, components: base.components.map((x) => (x.id === "x" ? { ...x, type: "XOR" } : x)) };
+    const r = grade(ch, broken);
+    expect(check(r, "function").ok).toBe(false);
+    expect(check(r, "function").detail).toBe("In state 00 with RUN=1: expected next state 01, got 00");
+  });
+
+  it("an unconnected data pin is reported as an unknown next state", () => {
+    const ch = getChallenge("counter-trap")!;
+    const c = toCircuit(ch.start);
+    const open: Circuit = { ...c, wires: c.wires.filter((w) => !(w.to.comp === "F0" && w.to.pin === "d")) };
+    const r = grade(ch, open);
+    expect(r.checks.some((k) => k.id === "fsm-unknown" && !k.ok)).toBe(true);
+    expect(r.passed).toBe(false);
   });
 });
 

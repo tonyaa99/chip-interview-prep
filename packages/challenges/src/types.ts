@@ -32,7 +32,13 @@ export type Goal =
    * Like "equivalent" but for circuits with flip-flops: the next-state logic and outputs must match
    * for every input and stored-bit combination. The flip-flops in the reference are part of the interface.
    */
-  | { kind: "equivalentNextState"; reference: Circuit };
+  | { kind: "equivalentNextState"; reference: Circuit }
+  /**
+   * For state machines: same moves as the reference from every state the reference can reach from
+   * reset. Unused states may differ, so a design can change how it recovers from them.
+   * Needs `fsm` on the challenge to know the state-bit order and reset state.
+   */
+  | { kind: "fsmBehavior"; reference: Circuit };
 
 /** One block of a worked explanation. `mono` renders in a monospace font (tables, K-maps, diagrams). */
 export interface ExplanationSection {
@@ -54,6 +60,20 @@ export interface Challenge {
   allowedTypes: string[];
   maxGates?: number;
   maxDepth?: number;
+  /**
+   * State-machine checks (the circuit's flip-flops are the state). States are written as bits in
+   * `order`, e.g. "10" for F1=1, F0=0.
+   */
+  fsm?: {
+    /** Flip-flop ids from most to least significant bit. */
+    order: string[];
+    /** Reset state as bits. Default: all zeros. */
+    reset?: string;
+    /** Every state reachable from reset must be able to get back to it (no dead ends or trap loops). */
+    noTraps?: boolean;
+    /** Every state, including unused ones, must be able to reach the reset state (no lock-ups). */
+    allRecover?: boolean;
+  };
   /**
    * Clock period the circuit must meet: every path into a flip-flop must arrive at least `setup`
    * before the period ends (static timing, using clock-to-Q and setup defaults).

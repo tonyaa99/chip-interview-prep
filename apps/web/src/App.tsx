@@ -5,6 +5,7 @@ import { getComponentDef, truthTable } from "@chip/engine";
 import { ChallengePanel, LevelList } from "./ChallengePanel";
 import { GateNode, valueColor } from "./GateNode";
 import { Waveform } from "./Waveform";
+import { StateDiagram } from "./StateDiagram";
 import { TimingDiagram, TimingPanel } from "./Timing";
 import { deserialize, serialize, toCircuit, useStore, type GateNode as GateNodeType } from "./store";
 
@@ -138,7 +139,7 @@ export function App() {
   const challenge = mode === "challenge" && challengeId ? getChallenge(challengeId) : undefined;
   const groups = challenge ? [{ title: "Parts", types: challenge.allowedTypes }] : PALETTE;
   const fileRef = useRef<HTMLInputElement>(null);
-  const [bottomTab, setBottomTab] = useState<"events" | "timing">("events");
+  const [bottomTab, setBottomTab] = useState<"events" | "timing" | "states">("events");
   const [running, setRunning] = useState(false);
   const [speedMs, setSpeedMs] = useState(600);
   const hasClock = nodes.some((n) => n.data.type === "CLOCK");
@@ -306,8 +307,11 @@ export function App() {
           <button className={bottomTab === "timing" ? "on" : ""} onClick={() => setBottomTab("timing")}>
             Timing diagram (delays)
           </button>
+          <button className={bottomTab === "states" ? "on" : ""} onClick={() => setBottomTab("states")}>
+            State diagram (FSM)
+          </button>
         </div>
-        {bottomTab === "events" ? <Waveform /> : <TimingDiagram />}
+        {bottomTab === "events" ? <Waveform /> : bottomTab === "timing" ? <TimingDiagram /> : <StateDiagram />}
       </div>
       </div>
     </div>

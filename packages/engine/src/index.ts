@@ -4,3 +4,4 @@ export * from "./registry";
 export * from "./sim";
 export * from "./analysis";
 export * from "./timing";
+export * from "./fsm";

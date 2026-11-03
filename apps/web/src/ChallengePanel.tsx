@@ -153,6 +153,12 @@ export function ChallengePanel() {
             The Timing panel shows the slack.
           </li>
         )}
+        {ch.fsm?.noTraps && (
+          <li>Every state the machine can reach must be able to get back to the reset state. The State diagram tab shows it.</li>
+        )}
+        {ch.fsm?.allRecover && (
+          <li>Even unused states must be able to find their way back to the reset state. The State diagram tab shows it.</li>
+        )}
         {ch.glitchFree && (
           <li>
             Outputs must not glitch when any single input changes. Use the Timing diagram tab to trace a change.

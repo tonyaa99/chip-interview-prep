@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getChallenge, grade } from "@chip/challenges";
+import { analyzeFsm, extractFsm } from "@chip/engine";
 import { deserialize, serialize, toCircuit, useStore } from "./store";
 
 describe("save / load", () => {
@@ -147,6 +148,28 @@ describe("timing in the store", () => {
     expect(s.nodes.find((n) => n.id === "D")?.data.arrival).toBe(4);
     expect(s.timing?.critical?.arrival).toBe(7);
     expect(s.timing?.critical?.path).toEqual(["D", "g1", "g2", "g3", "Y"]);
+  });
+});
+
+describe("state machine levels in the store", () => {
+  it("counter-trap loads the buggy counter whose reachable states cannot return to 00", () => {
+    useStore.getState().enterChallenge("counter-trap");
+    const { nodes, edges } = useStore.getState();
+    const r = extractFsm(toCircuit(nodes, edges), { order: ["F1", "F0"] });
+    if ("error" in r) throw new Error(r.error);
+    expect(r.fsm.table).toEqual([[0, 1], [1, 2], [2, 3], [3, 2]]);
+    expect(analyzeFsm(r.fsm, 0).traps).toEqual([1, 2, 3]);
+  });
+
+  it("unused-state loads a sequencer where state 11 is a lock-up", () => {
+    useStore.getState().enterChallenge("unused-state");
+    const { nodes, edges } = useStore.getState();
+    const r = extractFsm(toCircuit(nodes, edges), { order: ["F1", "F0"] });
+    if ("error" in r) throw new Error(r.error);
+    const a = analyzeFsm(r.fsm, 0);
+    expect(a.unreachable).toEqual([3]);
+    expect(a.lockups).toEqual([3]);
+    expect(a.traps).toEqual([]);
   });
 });
 

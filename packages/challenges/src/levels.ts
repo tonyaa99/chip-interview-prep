@@ -386,6 +386,87 @@ const fitClock: Challenge = (() => {
   };
 })();
 
+/** 2-bit counter with enable E. F1's toggle gate is the bug site: XOR counts, OR gets stuck. */
+function counterCircuit(f1Gate: "XOR" | "OR"): Circuit {
+  return build(
+    [
+      ["E", "INPUT"], ["CLK", "CLOCK"], ["F0", "DFF"], ["F1", "DFF"],
+      ["x0", "XOR"], ["a0", "AND"], ["x1", f1Gate], ["Q0", "OUTPUT"], ["Q1", "OUTPUT"],
+    ],
+    [
+      "E>x0.b", "F0>x0.a", "x0>F0.d", "F0>a0.a", "E>a0.b", "F1>x1.a", "a0>x1.b", "x1>F1.d",
+      "CLK>F0.clk", "CLK>F1.clk", "F0>Q0.a", "F1>Q1.a",
+    ],
+  );
+}
+
+const counterTrap: Challenge = {
+  id: "counter-trap",
+  title: "The counter that cannot come home",
+  kind: "debug",
+  roles: ["verification", "post-silicon", "logic-design"],
+  difficulty: 2,
+  prompt:
+    "A 2-bit counter with enable E should step 00 → 01 → 10 → 11 → 00 on every clock edge where E = 1, and hold when E = 0. " +
+    "In the lab it counts up to 10, then just flips between 10 and 11 and never wraps back to 00. " +
+    "Open the State diagram tab to see the machine, find the states that can never return to the reset state 00, and fix the logic.",
+  start: startFrom(counterCircuit("OR"), {
+    E: [40, 60], CLK: [40, 340], x0: [240, 40], a0: [240, 150], F0: [420, 30], x1: [420, 180], F1: [600, 170],
+    Q0: [780, 40], Q1: [780, 190],
+  }),
+  goal: { kind: "equivalentNextState", reference: counterCircuit("XOR") },
+  allowedTypes: ["AND", "OR", "XOR", "NOT"],
+  fsm: { order: ["F1", "F0"], reset: "00", noTraps: true },
+  maxGates: 4,
+  par: 3,
+  hints: [
+    "In the State diagram, look at which states have arrows leading back toward 00. Which ones don't?",
+    "Write the next-state table for E = 1. From 10 the counter must go to 11, and from 11 back to 00.",
+    "F1 must toggle (flip) when F0 = 1 and E = 1. Which gate flips a bit when its other input is 1?",
+  ],
+};
+
+/** 00 -> 01 -> 10 -> 00 sequencer. `f0Gate` picks what unused state 11 does: XNOR locks it, NOR sends it to 10. */
+function sequencerCircuit(f0Gate: "XNOR" | "NOR"): Circuit {
+  return build(
+    [
+      ["RUN", "INPUT"], ["CLK", "CLOCK"], ["F1", "DFF"], ["F0", "DFF"],
+      ["m1", "MUX2"], ["x", f0Gate], ["m0", "MUX2"], ["Q1", "OUTPUT"], ["Q0", "OUTPUT"],
+    ],
+    [
+      "RUN>m1.s", "F1>m1.d0", "F0>m1.d1", "m1>F1.d",
+      "F1>x.a", "F0>x.b", "x>m0.d1", "RUN>m0.s", "F0>m0.d0", "m0>F0.d",
+      "CLK>F1.clk", "CLK>F0.clk", "F1>Q1.a", "F0>Q0.a",
+    ],
+  );
+}
+
+const unusedState: Challenge = {
+  id: "unused-state",
+  title: "The unused state",
+  kind: "debug",
+  roles: ["verification", "post-silicon", "logic-design"],
+  difficulty: 3,
+  prompt:
+    "A sequencer steps 00 → 01 → 10 → 00 each time RUN = 1 at a clock edge, and holds when RUN = 0. State 11 is never supposed to happen, so the designer never decided what it does. " +
+    "But power-up noise or a glitch could put the machine there. As built, 11 maps to itself, so the machine would be locked up for good. " +
+    "Change the logic so that state 11 can always find its way back to 00, without changing any legal move.",
+  start: startFrom(sequencerCircuit("XNOR"), {
+    RUN: [40, 60], CLK: [40, 340], m1: [300, 30], x: [300, 190], m0: [460, 170], F1: [620, 40], F0: [620, 210],
+    Q1: [790, 50], Q0: [790, 220],
+  }),
+  goal: { kind: "fsmBehavior", reference: sequencerCircuit("NOR") },
+  allowedTypes: ["AND", "OR", "NOT", "NAND", "NOR", "XOR", "XNOR", "MUX2"],
+  fsm: { order: ["F1", "F0"], reset: "00", allRecover: true },
+  maxGates: 5,
+  par: 3,
+  hints: [
+    "In the State diagram, state 11 is drawn dashed (never reached) and red (cannot return). Where does its arrow go?",
+    "With RUN = 1 the legal moves are 00→01, 01→10, 10→00. Only state 11's move is up to you.",
+    "Compare F0's next-state gate at state 11: XNOR gives 1 there. What single gate gives 1 only for 00?",
+  ],
+};
+
 export const challenges: Challenge[] = [
   xorFromNand,
   absorption,
@@ -398,6 +479,8 @@ export const challenges: Challenge[] = [
   staticHazard,
   lateArrival,
   fitClock,
+  counterTrap,
+  unusedState,
 ].map((c) => ({ ...c, explanation: explanations[c.id] ?? [] }));
 
 export const getChallenge = (id: string): Challenge | undefined => challenges.find((c) => c.id === id);

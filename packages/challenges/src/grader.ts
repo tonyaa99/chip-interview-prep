@@ -1,7 +1,13 @@
 import {
+  analyzeFsm,
+  compareFsm,
+  describeInputs,
   equivalent,
   equivalentNextState,
+  extractFsm,
   metrics,
+  parseState,
+  stateLabel,
   simulate,
   simulateTimed,
   staticTiming,
@@ -45,6 +51,26 @@ const ids = (c: Circuit, type: string): string[] =>
 function checkFunction(ch: Challenge, circuit: Circuit): Check {
   const label = "Behaves correctly";
   const goal = ch.goal;
+  if (goal.kind === "fsmBehavior") {
+    if (!ch.fsm) return { id: "function", label, ok: false, detail: "Challenge is missing its state-machine settings" };
+    const mine = extractFsm(circuit, { order: ch.fsm.order });
+    if ("error" in mine) return { id: "function", label, ok: false, detail: mine.error };
+    const ref = extractFsm(goal.reference, { order: ch.fsm.order });
+    if ("error" in ref) return { id: "function", label, ok: false, detail: `Reference: ${ref.error}` };
+    const reset = parseState(ref.fsm, ch.fsm.reset ?? "0".repeat(ch.fsm.order.length)) ?? 0;
+    const r = compareFsm(mine.fsm, ref.fsm, reset);
+    if (r.equal) return { id: "function", label, ok: true };
+    if (r.reason || !r.mismatch) return { id: "function", label, ok: false, detail: r.reason ?? "Different state machine" };
+    const m = r.mismatch;
+    const name = (s: number | null) => (s === null ? "unknown" : stateLabel(ref.fsm, s));
+    const when = describeInputs(ref.fsm, [m.inputMask]);
+    return {
+      id: "function",
+      label,
+      ok: false,
+      detail: `In state ${name(m.state)}${when ? ` with ${when}` : ""}: expected next state ${name(m.expected)}, got ${name(m.actual)}`,
+    };
+  }
   if (goal.kind === "equivalent" || goal.kind === "equivalentNextState") {
     const r =
       goal.kind === "equivalent"
@@ -158,6 +184,53 @@ export function grade(ch: Challenge, circuit: Circuit): GradeResult {
       ? { id: "function", label: "Behaves correctly", ok: false, detail: "Fix the wiring errors first" }
       : checkFunction(ch, circuit),
   );
+
+  if (ch.fsm && (ch.fsm.noTraps || ch.fsm.allRecover)) {
+    const mine = errors.length ? null : extractFsm(circuit, { order: ch.fsm.order });
+    const resetText = ch.fsm.reset ?? "0".repeat(ch.fsm.order.length);
+    const failAll = (label: string, id: string, detail: string) => checks.push({ id, label, ok: false, detail });
+    const labels: [string, string][] = [];
+    if (ch.fsm.noTraps) labels.push(["traps", "No state is a dead end"]);
+    if (ch.fsm.allRecover) labels.push(["recover", "Every state, even unused ones, can get back to reset"]);
+
+    if (!mine) {
+      for (const [id, label] of labels) failAll(label, id, "Fix the wiring errors first");
+    } else if ("error" in mine) {
+      for (const [id, label] of labels) failAll(label, id, mine.error);
+    } else {
+      const fsm = mine.fsm;
+      const reset = parseState(fsm, resetText) ?? 0;
+      const a = analyzeFsm(fsm, reset);
+      const list = (xs: number[]) => xs.map((s) => stateLabel(fsm, s)).join(", ");
+      const stuckNote = (xs: number[]) => {
+        const stuck = xs.filter((s) => a.absorbing.includes(s));
+        return stuck.length ? ` (${list(stuck)} stays put for every input)` : "";
+      };
+      const resetName = stateLabel(fsm, reset);
+      const sentence = (xs: number[]) =>
+        `${xs.length === 1 ? "State" : "States"} ${list(xs)} can never get back to the reset state ${resetName}${stuckNote(xs)}`;
+
+      if (ch.fsm.noTraps) {
+        checks.push({
+          id: "traps",
+          label: "No state is a dead end",
+          ok: a.traps.length === 0,
+          ...(a.traps.length ? { detail: sentence(a.traps) } : {}),
+        });
+      }
+      if (ch.fsm.allRecover) {
+        checks.push({
+          id: "recover",
+          label: "Every state, even unused ones, can get back to reset",
+          ok: a.cannotReturn.length === 0,
+          ...(a.cannotReturn.length ? { detail: sentence(a.cannotReturn) } : {}),
+        });
+      }
+      if (a.unknown.length) {
+        failAll("Next state is always known", "fsm-unknown", `State ${list(a.unknown)} has an unknown (X) next state for some input`);
+      }
+    }
+  }
 
   const m = metrics(circuit);
   if (ch.maxGates !== undefined) {
