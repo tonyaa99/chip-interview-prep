@@ -1,7 +1,39 @@
-import { equivalent, metrics, simulate, validate, type Circuit, type Logic4 } from "@chip/engine";
+import {
+  equivalent,
+  metrics,
+  simulate,
+  simulateTimed,
+  staticTiming,
+  validate,
+  type Circuit,
+  type Logic4,
+} from "@chip/engine";
 import type { Challenge, Check, GradeResult } from "./types";
 
 const IO = new Set(["INPUT", "OUTPUT"]);
+
+/**
+ * Timing checks use the challenge's own numbers: every gate gets the default delay and each
+ * input gets the arrival time written in the start circuit, no matter what the player typed
+ * into the editor's delay/arrival fields.
+ */
+function canonicalTiming(ch: Challenge, circuit: Circuit): Circuit {
+  const arrivals = new Map(ch.start.nodes.map((n) => [n.id, n.arrival ?? 0]));
+  const startDelay = new Map(ch.start.nodes.map((n) => [n.id, n.delay]));
+  return {
+    ...circuit,
+    components: circuit.components.map((c) => {
+      const { delay: _delay, arrival: _arrival, ...rest } = c.params ?? {};
+      const arrival = c.type === "INPUT" || c.type === "CLOCK" ? (arrivals.get(c.id) ?? 0) : 0;
+      // A player may keep a delay the level itself gave that component, but never invent one.
+      const delay = startDelay.get(c.id);
+      return {
+        ...c,
+        params: { ...rest, ...(arrival ? { arrival } : {}), ...(delay !== undefined ? { delay } : {}) },
+      };
+    }),
+  };
+}
 
 const fmt = (r: Record<string, Logic4>): string =>
   Object.keys(r).sort().map((k) => `${k}=${String(r[k])}`).join(" ");
@@ -52,6 +84,35 @@ function checkFunction(ch: Challenge, circuit: Circuit): Check {
     }
   }
   return { id: "function", label, ok: true };
+}
+
+type Transition = { label: string; initial: Record<string, 0 | 1>; change: { id: string; value: 0 | 1 } };
+
+/**
+ * Every change of one input, for every combination of the other inputs. The inputs come from the
+ * challenge's start circuit, so a player cannot dodge the test by deleting or adding inputs.
+ */
+function singleInputChanges(ch: Challenge): Transition[] {
+  const ids = ch.start.nodes.filter((n) => n.type === "INPUT").map((n) => n.id).sort();
+  const out: Transition[] = [];
+  for (const id of ids) {
+    const others = ids.filter((o) => o !== id);
+    for (let n = 0; n < 1 << others.length; n++) {
+      const rest: Record<string, 0 | 1> = {};
+      others.forEach((o, i) => {
+        rest[o] = ((n >> (others.length - 1 - i)) & 1) as 0 | 1;
+      });
+      const held = others.map((o) => `${o}=${rest[o]}`).join(" ");
+      for (const to of [1, 0] as const) {
+        out.push({
+          label: `${id} ${to === 1 ? "rising" : "falling"}${held ? ` with ${held}` : ""}`,
+          initial: { ...rest, [id]: (1 - to) as 0 | 1 },
+          change: { id, value: to },
+        });
+      }
+    }
+  }
+  return out;
 }
 
 /** Grade a player's circuit against a challenge. Pure: no UI, no storage. */
@@ -106,6 +167,64 @@ export function grade(ch: Challenge, circuit: Circuit): GradeResult {
       ok: m.depth !== null && m.depth <= ch.maxDepth,
       detail: m.depth === null ? "Depth undefined (loop)" : `Your longest path is ${m.depth} gate${m.depth === 1 ? "" : "s"}`,
     });
+  }
+
+  if (ch.maxDelay !== undefined || ch.glitchFree) {
+    const timed = canonicalTiming(ch, circuit);
+
+    if (ch.maxDelay !== undefined) {
+      const label = `Slowest path at most ${ch.maxDelay} time units`;
+      const report = errors.length ? null : staticTiming(timed);
+      if (errors.length) checks.push({ id: "delay", label, ok: false, detail: "Fix the wiring errors first" });
+      else if (!report) checks.push({ id: "delay", label, ok: false, detail: "Delay is undefined (combinational loop)" });
+      else {
+        const crit = report.critical;
+        checks.push({
+          id: "delay",
+          label,
+          ok: (crit?.arrival ?? 0) <= ch.maxDelay,
+          detail: crit ? `Your slowest path is ${crit.arrival}: ${crit.path.join(" → ")}` : "No output is connected",
+        });
+      }
+    }
+
+    if (ch.glitchFree) {
+      const all = ch.glitchFree === "single-input-changes";
+      const list = all ? singleInputChanges(ch) : (ch.glitchFree as Transition[]);
+      const firstFailure = (tr: Transition): string | null => {
+        const r = simulateTimed(timed, tr.initial, [{ t: 0, id: tr.change.id, value: tr.change.value }]);
+        if (r.issues.length) return r.issues[0]!;
+        const h = r.hazards[0];
+        if (!h) return null;
+        const what = h.kind === "static" ? `glitches to ${h.value === 1 ? 0 : 1} and back` : "changes more than once";
+        return `${h.signal} ${what} between t=${h.start} and t=${h.end}`;
+      };
+
+      if (errors.length) {
+        const label = all ? "No glitch on any single-input change" : `No glitch: ${list[0]?.label ?? ""}`;
+        checks.push({ id: "glitch", label, ok: false, detail: "Fix the wiring errors first" });
+      } else if (all) {
+        let failure: string | null = null;
+        for (const tr of list) {
+          const f = firstFailure(tr);
+          if (f) {
+            failure = `${tr.label}: ${f}`;
+            break;
+          }
+        }
+        checks.push({
+          id: "glitch",
+          label: "No glitch on any single-input change",
+          ok: failure === null,
+          ...(failure ? { detail: failure } : {}),
+        });
+      } else {
+        for (const tr of list) {
+          const f = firstFailure(tr);
+          checks.push({ id: "glitch", label: `No glitch: ${tr.label}`, ok: f === null, ...(f ? { detail: f } : {}) });
+        }
+      }
+    }
   }
 
   const passed = checks.every((c) => c.ok);

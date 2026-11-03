@@ -5,6 +5,7 @@ import { getComponentDef, truthTable } from "@chip/engine";
 import { ChallengePanel, LevelList } from "./ChallengePanel";
 import { GateNode, valueColor } from "./GateNode";
 import { Waveform } from "./Waveform";
+import { TimingDiagram, TimingPanel } from "./Timing";
 import { deserialize, serialize, toCircuit, useStore, type GateNode as GateNodeType } from "./store";
 
 const nodeTypes = { gate: GateNode };
@@ -137,6 +138,7 @@ export function App() {
   const challenge = mode === "challenge" && challengeId ? getChallenge(challengeId) : undefined;
   const groups = challenge ? [{ title: "Parts", types: challenge.allowedTypes }] : PALETTE;
   const fileRef = useRef<HTMLInputElement>(null);
+  const [bottomTab, setBottomTab] = useState<"events" | "timing">("events");
   const [running, setRunning] = useState(false);
   const [speedMs, setSpeedMs] = useState(600);
   const hasClock = nodes.some((n) => n.data.type === "CLOCK");
@@ -255,6 +257,7 @@ export function App() {
           </div>
           {!hasClock && <p className="muted">Add a CLOCK to enable.</p>}
         </section>}
+        <TimingPanel />
         <section>
           <h2>Truth table</h2>
           <TruthTable />
@@ -295,7 +298,17 @@ export function App() {
           <MiniMap pannable zoomable />
         </ReactFlow>
       </main>
-      <Waveform />
+      <div className="bottom">
+        <div className="bottom-tabs">
+          <button className={bottomTab === "events" ? "on" : ""} onClick={() => setBottomTab("events")}>
+            Waveform (events)
+          </button>
+          <button className={bottomTab === "timing" ? "on" : ""} onClick={() => setBottomTab("timing")}>
+            Timing diagram (delays)
+          </button>
+        </div>
+        {bottomTab === "events" ? <Waveform /> : <TimingDiagram />}
+      </div>
       </div>
     </div>
   );

@@ -10,7 +10,9 @@ import {
 } from "@xyflow/react";
 import {
   getComponentDef,
+  staticTiming,
   step,
+  type TimingReport,
   type Circuit,
   type Logic4,
   type SeqStates,
@@ -19,7 +21,14 @@ import {
 import { getChallenge, type GradeResult } from "@chip/challenges";
 import { create } from "zustand";
 
-export type GateData = { type: string; value?: 0 | 1 } & Record<string, unknown>;
+export type GateData = {
+  type: string;
+  value?: 0 | 1;
+  /** Propagation delay override (clock-to-Q for flops). Unset = the default. */
+  delay?: number;
+  /** INPUT/CLOCK arrival time for static timing. Unset = 0. */
+  arrival?: number;
+} & Record<string, unknown>;
 export type GateNode = Node<GateData, "gate">;
 
 /** Components that are driven by the user (a switch or a clock) and carry a 0/1 value. */
@@ -29,11 +38,13 @@ const isSequential = (type: string): boolean => getComponentDef(type)?.kind === 
 /** Compile the editor graph into an engine netlist (the editor graph is only a view). */
 export function toCircuit(nodes: GateNode[], edges: Edge[]): Circuit {
   return {
-    components: nodes.map((n) => ({
-      id: n.id,
-      type: n.data.type,
-      ...(hasValue(n.data.type) ? { params: { value: n.data.value ?? 0 } } : {}),
-    })),
+    components: nodes.map((n) => {
+      const params: Record<string, number> = {};
+      if (hasValue(n.data.type)) params.value = n.data.value ?? 0;
+      if (n.data.delay !== undefined) params.delay = n.data.delay;
+      if (n.data.arrival !== undefined) params.arrival = n.data.arrival;
+      return { id: n.id, type: n.data.type, ...(Object.keys(params).length ? { params } : {}) };
+    }),
     wires: edges.map((e) => ({
       from: { comp: e.source, pin: e.sourceHandle ?? "y" },
       to: { comp: e.target, pin: e.targetHandle ?? "a" },
@@ -94,6 +105,13 @@ interface State {
   /** Stored state of flip-flops and latches. */
   seq: SeqStates;
   trace: Sample[];
+  /** Static timing of the current circuit (null if it has a combinational loop). */
+  timing: TimingReport | null;
+  /** Clock period for slack calculation, or null for none. */
+  period: number | null;
+  setPeriod: (period: number | null) => void;
+  /** Set (or clear with undefined) a component's propagation delay or input arrival time. */
+  setNodeParam: (id: string, key: "delay" | "arrival", value: number | undefined) => void;
   onNodesChange: (c: NodeChange<GateNode>[]) => void;
   onEdgesChange: (c: EdgeChange[]) => void;
   onConnect: (c: Connection) => void;
@@ -133,9 +151,13 @@ const FORMAT_VERSION = 1;
 
 export interface SavedCircuit {
   version: number;
-  nodes: { id: string; type: string; x: number; y: number; value?: 0 | 1 }[];
+  nodes: { id: string; type: string; x: number; y: number; value?: 0 | 1; delay?: number; arrival?: number }[];
   edges: { source: string; sourceHandle: string; target: string; targetHandle: string }[];
 }
+
+/** A usable timing value from untrusted JSON: a finite number >= 0, otherwise ignored. */
+const timingValue = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined;
 
 export function serialize(nodes: GateNode[], edges: Edge[]): SavedCircuit {
   return {
@@ -146,6 +168,8 @@ export function serialize(nodes: GateNode[], edges: Edge[]): SavedCircuit {
       x: Math.round(n.position.x),
       y: Math.round(n.position.y),
       ...(hasValue(n.data.type) ? { value: n.data.value ?? 0 } : {}),
+      ...(n.data.delay !== undefined ? { delay: n.data.delay } : {}),
+      ...(n.data.arrival !== undefined ? { arrival: n.data.arrival } : {}),
     })),
     edges: edges.map((e) => ({
       source: e.source,
@@ -172,7 +196,12 @@ export function deserialize(json: unknown): Snapshot {
       id: n.id,
       type: "gate",
       position: { x: Number(n.x) || 0, y: Number(n.y) || 0 },
-      data: hasValue(n.type) ? { type: n.type, value: n.value === 1 ? 1 : 0 } : { type: n.type },
+      data: {
+        type: n.type,
+        ...(hasValue(n.type) ? { value: n.value === 1 ? (1 as const) : (0 as const) } : {}),
+        ...(timingValue(n.delay) !== undefined ? { delay: timingValue(n.delay)! } : {}),
+        ...(timingValue(n.arrival) !== undefined ? { arrival: timingValue(n.arrival)! } : {}),
+      },
     };
   });
   const edges: Edge[] = j.edges.map((e) => {
@@ -235,7 +264,8 @@ export const useStore = create<State>((set, get) => {
 
   /** Re-simulate after an edit, carrying flip-flop state forward (or from power-up if `fresh`). */
   const settle = (nodes: GateNode[], edges: Edge[], fresh = false) => {
-    const { result, states } = step(toCircuit(nodes, edges), {}, fresh ? {} : get().seq);
+    const circuit = toCircuit(nodes, edges);
+    const { result, states } = step(circuit, {}, fresh ? {} : get().seq);
     const sample = sampleOf(nodes, result);
     const trace = get().trace;
     return {
@@ -243,6 +273,7 @@ export const useStore = create<State>((set, get) => {
       edges,
       sim: result,
       seq: states,
+      timing: staticTiming(circuit, get().period !== null ? { period: get().period! } : {}),
       trace: sameSample(trace[trace.length - 1], sample) ? trace : [...trace, sample].slice(-MAX_SAMPLES),
     };
   };
@@ -252,9 +283,24 @@ export const useStore = create<State>((set, get) => {
     edges: initial.edges,
     sim: initialStep.result,
     seq: initialStep.states,
+    timing: staticTiming(toCircuit(initial.nodes, initial.edges)),
+    period: null,
     trace: [sampleOf(initial.nodes, initialStep.result)],
     past: [],
     future: [],
+    setPeriod: (period) => {
+      const { nodes, edges } = get();
+      set({ period, timing: staticTiming(toCircuit(nodes, edges), period !== null ? { period } : {}) });
+    },
+    setNodeParam: (id, key, value) => {
+      push();
+      const nodes = get().nodes.map((n) => {
+        if (n.id !== id) return n;
+        const { [key]: _old, ...rest } = n.data;
+        return { ...n, data: value === undefined ? rest : { ...rest, [key]: value } } as GateNode;
+      });
+      set(settle(nodes, get().edges));
+    },
     mode: "sandbox" as Mode,
     challengeId: null,
     progress: loadProgress(),

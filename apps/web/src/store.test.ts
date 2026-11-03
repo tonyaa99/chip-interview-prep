@@ -62,6 +62,64 @@ describe("sequential state in the store", () => {
   });
 });
 
+describe("timing in the store", () => {
+  const build = () => {
+    const s = useStore.getState();
+    s.clear();
+    for (const t of ["INPUT", "AND", "OUTPUT"]) useStore.getState().addNode(t);
+    useStore.getState().onConnect({ source: "A", sourceHandle: "y", target: "AND1", targetHandle: "a" });
+    useStore.getState().onConnect({ source: "AND1", sourceHandle: "y", target: "Y1", targetHandle: "a" });
+  };
+
+  it("tracks the critical path and reacts to delay edits, with undo", () => {
+    build();
+    expect(useStore.getState().timing?.critical?.arrival).toBe(1);
+    useStore.getState().setNodeParam("AND1", "delay", 4);
+    expect(useStore.getState().timing?.critical?.arrival).toBe(4);
+    expect(useStore.getState().timing?.critical?.path).toEqual(["A", "AND1", "Y1"]);
+    useStore.getState().undo();
+    expect(useStore.getState().timing?.critical?.arrival).toBe(1);
+    useStore.getState().setNodeParam("AND1", "delay", undefined); // clearing returns to the default
+    expect(useStore.getState().nodes.find((n) => n.id === "AND1")?.data.delay).toBeUndefined();
+  });
+
+  it("computes slack against a clock period", () => {
+    build();
+    useStore.getState().setNodeParam("AND1", "delay", 4);
+    useStore.getState().setPeriod(3);
+    expect(useStore.getState().timing?.met).toBe(false);
+    expect(useStore.getState().timing?.worstSlack).toBe(-1);
+    useStore.getState().setPeriod(null);
+    expect(useStore.getState().timing?.met).toBeUndefined();
+  });
+
+  it("saves delay and arrival, and ignores invalid values from a file", () => {
+    build();
+    useStore.getState().setNodeParam("AND1", "delay", 2.5);
+    useStore.getState().setNodeParam("A", "arrival", 3);
+    const { nodes, edges } = useStore.getState();
+    const back = deserialize(JSON.parse(JSON.stringify(serialize(nodes, edges))));
+    expect(back.nodes.find((n) => n.id === "AND1")?.data.delay).toBe(2.5);
+    expect(back.nodes.find((n) => n.id === "A")?.data.arrival).toBe(3);
+
+    const bad = deserialize({
+      version: 1,
+      nodes: [{ id: "g", type: "AND", x: 0, y: 0, delay: -5, arrival: "soon" }],
+      edges: [],
+    });
+    expect(bad.nodes[0]!.data.delay).toBeUndefined();
+    expect(bad.nodes[0]!.data.arrival).toBeUndefined();
+  });
+
+  it("a challenge loads its input arrival times and shows the real critical path", () => {
+    useStore.getState().enterChallenge("late-arrival");
+    const s = useStore.getState();
+    expect(s.nodes.find((n) => n.id === "D")?.data.arrival).toBe(4);
+    expect(s.timing?.critical?.arrival).toBe(7);
+    expect(s.timing?.critical?.path).toEqual(["D", "g1", "g2", "g3", "Y"]);
+  });
+});
+
 describe("challenge mode", () => {
   it("loads a level's start circuit, grades a fix, and records progress", () => {
     useStore.getState().enterChallenge("floating-mux");

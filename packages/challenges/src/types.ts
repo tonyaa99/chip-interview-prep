@@ -9,7 +9,17 @@ export type ChallengeKind = "implement" | "optimize" | "debug";
  */
 export interface StartCircuit {
   version: 1;
-  nodes: { id: string; type: string; x: number; y: number; value?: 0 | 1 }[];
+  nodes: {
+    id: string;
+    type: string;
+    x: number;
+    y: number;
+    value?: 0 | 1;
+    /** Propagation delay override (gates) or clock-to-Q (flops). */
+    delay?: number;
+    /** INPUT/CLOCK arrival time for static timing. The grader takes arrivals from here, not from the player's circuit. */
+    arrival?: number;
+  }[];
   edges: { source: string; sourceHandle: string; target: string; targetHandle: string }[];
 }
 
@@ -39,6 +49,15 @@ export interface Challenge {
   allowedTypes: string[];
   maxGates?: number;
   maxDepth?: number;
+  /** Longest input-to-output delay allowed (static timing, using the start circuit's input arrival times). */
+  maxDelay?: number;
+  /**
+   * No OUTPUT may glitch (timed simulation with the default gate delays). Either a list of
+   * specific transitions, each run from `initial` with `change` applied at t = 0, or
+   * "single-input-changes": every transition of one input with the others held at every
+   * combination, which is the standard definition of hazard-free logic.
+   */
+  glitchFree?: "single-input-changes" | { label: string; initial: Record<string, 0 | 1>; change: { id: string; value: 0 | 1 } }[];
   /** Gate count of a best-known solution; meeting it earns the "optimal" rating. */
   par?: number;
   hints: string[];

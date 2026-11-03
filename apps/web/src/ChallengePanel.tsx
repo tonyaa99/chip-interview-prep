@@ -101,6 +101,7 @@ export function ChallengePanel() {
   const nodes = useStore((s) => s.nodes);
   const edges = useStore((s) => s.edges);
   const progress = useStore((s) => s.progress);
+  const timing = useStore((s) => s.timing);
   const recordResult = useStore((s) => s.recordResult);
   const resetChallenge = useStore((s) => s.resetChallenge);
   const [shown, setShown] = useState<Record<string, number>>({});
@@ -140,8 +141,20 @@ export function ChallengePanel() {
         <li>Parts: {ch.allowedTypes.join(", ")}</li>
         {ch.maxGates !== undefined && <li>Max gates: {ch.maxGates}{ch.par !== undefined && ch.par < ch.maxGates ? ` (best known: ${ch.par})` : ""}</li>}
         {ch.maxDepth !== undefined && <li>Max logic depth: {ch.maxDepth}</li>}
+        {ch.maxDelay !== undefined && (
+          <li>
+            Slowest path at most {ch.maxDelay} time units (each gate takes 1; see the Δ and @ badges for delays and
+            arrival times)
+          </li>
+        )}
+        {ch.glitchFree && (
+          <li>
+            Outputs must not glitch when any single input changes. Use the Timing diagram tab to trace a change.
+          </li>
+        )}
         <li>
           Your circuit: {live.gateCount} gate{live.gateCount === 1 ? "" : "s"}, depth {live.depth ?? "loop"}
+          {timing?.critical ? `, slowest path ${timing.critical.arrival}` : ""}
         </li>
       </ul>
 

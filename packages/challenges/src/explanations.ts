@@ -337,4 +337,119 @@ export const explanations: Record<string, ExplanationSection[]> = {
         "That is how timing-driven synthesis restructures logic.",
     },
   ],
+
+  "static-hazard": [
+    {
+      title: "The function is right, the timing is not",
+      body:
+        "Y = A·B + A'·C. With B = C = 1 the function says Y = A + A' = 1 no matter what A does, so Y should never move. " +
+        "But the logic on the two sides of the OR is not equally fast: the A' term has to go through the inverter first.",
+    },
+    {
+      title: "Trace it: A falls at t = 0, every gate takes 1",
+      mono: true,
+      body:
+        "  time     before   t=0   t=1   t=2   t=3\n" +
+        "  A          1       0     0     0     0\n" +
+        "  A' (n)     0       0     1     1     1\n" +
+        "  g1 = A·B   1       1     0     0     0     <- falls at t=1\n" +
+        "  g2 = A'·C  0       0     0     1     1     <- rises at t=2 (inverter + AND)\n" +
+        "  Y          1       1     1     0     1     <- GLITCH\n\n" +
+        "At t=1 both product terms are 0, so the OR sees (0, 0) and schedules Y = 0. By the time g2 rises at t=2, Y has already fallen. " +
+        "Y drops to 0 for one time unit and recovers at t=3. This is a static-1 hazard: the output should stay at 1 but pulses to 0.",
+    },
+    {
+      title: "Why it happens: the Karnaugh map",
+      mono: true,
+      body:
+        "          BC\n" +
+        "        00 01 11 10\n" +
+        "  A=0 |  0  1  1  0      <- A'·C covers (A=0, BC=01 and 11)\n" +
+        "  A=1 |  0  0  1  1      <- A·B  covers (A=1, BC=11 and 10)\n\n" +
+        "The two groups touch at BC = 11, but no single group contains both (A=0,BC=11) and (A=1,BC=11).\n" +
+        "Flipping A while B = C = 1 steps from one group to the other, and for an instant neither product term is active.\n" +
+        "General rule: a two-level AND-OR circuit has a static-1 hazard for every pair of adjacent 1-cells that no single product term covers.",
+    },
+    {
+      title: "The fix: add the consensus term",
+      body:
+        "Add a product term that covers the gap: B·C.\n" +
+        "  Y = A·B + A'·C + B·C\n\n" +
+        "It does not change the function. By the consensus theorem, X·Y + X'·Z + Y·Z = X·Y + X'·Z. Proof: B·C = B·C·(A + A') = A·B·C + A'·B·C, and A·B·C is already covered by A·B, " +
+        "A'·B·C by A'·C. So the new term is logically redundant.\n\n" +
+        "But it is exactly the term that stays 1 while A flips (B = C = 1), so the final OR always has one steady 1 on its inputs and the output cannot dip.",
+    },
+    {
+      title: "A tempting shortcut that fails: product of sums",
+      body:
+        "The same function can be written Y = (A + C)·(A' + B). It uses only 4 gates (one NOT, two ORs, one AND), and it is hazard-free for the case above (B = C = 1).\n\n" +
+        "But it has the dual problem. With B = C = 0 the function is Y = 0, and flipping A makes A and A' cross over: when A rises, (A + C) turns on before (A' + B) turns off, " +
+        "so both factors are 1 for a moment and Y pulses to 1. That is a static-0 hazard.\n\n" +
+        "That is why the grader tests every single-input change, not just the one in the story. Sum-of-products logic can have static-1 hazards (fixed with consensus terms); " +
+        "product-of-sums logic can have static-0 hazards (fixed with the dual consensus factor). Fixing one form does not fix the other.",
+    },
+    {
+      title: "Cost and a subtlety",
+      body:
+        "The hazard-free version needs 6 gates instead of 4: NOT, three ANDs and two ORs (a 3-input OR as two 2-input ORs). " +
+        "If you look at the first OR you will see it still glitches internally. That is fine: the second OR also receives the steady B·C term, which masks it. " +
+        "Only the output matters. The Timing tab lists such masked glitches separately from visible ones.",
+    },
+    {
+      title: "Takeaways (post-silicon and design interviews)",
+      body:
+        "• Static-1 hazard: output should stay 1 but dips to 0 (AND-OR logic). Static-0 hazard is the dual in OR-AND logic (fixed by adding a product-of-sums consensus term). Dynamic hazard: an output that should change once changes three or more times.\n" +
+        "• This repairs a single input changing. If several inputs change at the same moment, the glitch can come from the function itself (a function hazard) and no extra gate can remove it.\n" +
+        "• In fully synchronous design hazards are harmless, because the logic settles before the next clock edge. They bite on signals that act immediately: asynchronous resets and sets, clock gating, latch enables, and anything driving an edge-sensitive input.\n" +
+        "• Synthesis tools see the consensus term as redundant and delete it, so hazard-free logic usually needs special constraints or hand-instantiated cells.",
+    },
+  ],
+
+  "late-arrival": [
+    {
+      title: "Arrival time rule",
+      body:
+        "The time a gate's output is valid is the latest arrival among its inputs, plus the gate delay:\n" +
+        "  arrival(out) = max(arrival(inputs)) + delay\n" +
+        "Here every AND takes 1, A, B, C arrive at 0 and D arrives at 4.",
+    },
+    {
+      title: "Three arrangements of the same three ANDs",
+      mono: true,
+      body:
+        "  As given:  ((D·A)·B)·C\n" +
+        "     g1 = max(4, 0) + 1 = 5\n" +
+        "     g2 = max(5, 0) + 1 = 6\n" +
+        "     g3 = max(6, 0) + 1 = 7        Y valid at 7\n\n" +
+        "  Balanced:  (A·B)·(C·D)\n" +
+        "     g1 = max(0, 0) + 1 = 1\n" +
+        "     g2 = max(0, 4) + 1 = 5\n" +
+        "     g3 = max(1, 5) + 1 = 6        Y valid at 6\n\n" +
+        "  D last:    ((A·B)·C)·D\n" +
+        "     g1 = max(0, 0) + 1 = 1\n" +
+        "     g2 = max(1, 0) + 1 = 2\n" +
+        "     g3 = max(2, 4) + 1 = 5        Y valid at 5",
+    },
+    {
+      title: "Why 5 is the best possible",
+      body:
+        "D is valid at 4 and has to pass through at least one gate to reach Y, so Y cannot be valid before 4 + 1 = 5. " +
+        "Putting D at the last gate achieves that bound; everything else is hidden under D's own delay.",
+    },
+    {
+      title: "The general method",
+      body:
+        "For an associative operation with equal gate delays: repeatedly combine the two earliest-arriving signals into one (a Huffman-style greedy). " +
+        "Here: arrivals {0, 0, 0, 4}. Combine 0 and 0 -> 1. Now {0, 1, 4}: combine 0 and 1 -> 2. Now {2, 4}: combine -> 5.\n\n" +
+        "When every input arrives together, this greedy produces the balanced tree from the earlier level (depth ceil(log2 n)). " +
+        "With unequal arrivals the best shape becomes lopsided, with the late signal nearest the output. So 'balanced' is only optimal when the inputs are.",
+    },
+    {
+      title: "Takeaways (physical design and timing)",
+      body:
+        "• Static timing analysis computes exactly this: arrival times pushed forward through the gates, compared against a required time. Slack = required - arrival; negative slack means the path is too slow.\n" +
+        "• Fixing a failing path can be as cheap as re-associating logic so late signals see fewer gates. Timing-driven synthesis and ECOs do this routinely.\n" +
+        "• Late signals in real chips come from long wires, big fan-out, other pipeline stages, or slow macros like memories.",
+    },
+  ],
 };

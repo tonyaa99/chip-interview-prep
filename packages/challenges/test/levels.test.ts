@@ -5,7 +5,18 @@ import { challenges, getChallenge, grade, type StartCircuit } from "../src";
 /** Convert a start/save-file circuit into an engine netlist. */
 function toCircuit(s: StartCircuit): Circuit {
   return {
-    components: s.nodes.map((n) => ({ id: n.id, type: n.type })),
+    components: s.nodes.map((n) => ({
+      id: n.id,
+      type: n.type,
+      ...(n.delay !== undefined || n.arrival !== undefined
+        ? {
+            params: {
+              ...(n.delay !== undefined ? { delay: n.delay } : {}),
+              ...(n.arrival !== undefined ? { arrival: n.arrival } : {}),
+            },
+          }
+        : {}),
+    })),
     wires: s.edges.map((e) => ({
       from: { comp: e.source, pin: e.sourceHandle },
       to: { comp: e.target, pin: e.targetHandle },
@@ -75,6 +86,24 @@ const solutions: Record<string, () => Circuit> = {
     const g = getChallenge("balance-tree")!.goal;
     if (g.kind !== "equivalent") throw new Error("expected equivalent goal");
     return g.reference;
+  },
+  "static-hazard": () => {
+    const base = toCircuit(getChallenge("static-hazard")!.start);
+    // Add the consensus term B·C and feed the output from a second OR.
+    return {
+      components: [...base.components, { id: "g3", type: "AND" }, { id: "o2", type: "OR" }],
+      wires: [
+        ...base.wires.filter((w) => !(w.from.comp === "o" && w.to.comp === "Y")),
+        W("B", "y", "g3", "a"), W("C", "y", "g3", "b"),
+        W("o", "y", "o2", "a"), W("g3", "y", "o2", "b"),
+        W("o2", "y", "Y", "a"),
+      ],
+    };
+  },
+  "late-arrival": () => {
+    const g = getChallenge("late-arrival")!.goal;
+    if (g.kind !== "equivalent") throw new Error("expected equivalent goal");
+    return g.reference; // ((A·B)·C)·D: the late input D enters at the last gate
   },
 };
 
@@ -175,6 +204,81 @@ describe("explanations", () => {
     expect(r.checks.find((k) => k.id === "function")!.ok).toBe(true);
     expect(r.checks.find((k) => k.id === "allowed")!.ok).toBe(false);
     expect(r.passed).toBe(false);
+  });
+});
+
+describe("timing levels", () => {
+  it("static-hazard: the start circuit is logically right but glitches, and the message says where", () => {
+    const ch = getChallenge("static-hazard")!;
+    const r = grade(ch, toCircuit(ch.start));
+    expect(r.checks.find((k) => k.id === "function")!.ok).toBe(true);
+    const glitch = r.checks.filter((k) => k.id === "glitch");
+    expect(glitch).toHaveLength(1);
+    expect(glitch[0]!.ok).toBe(false);
+    expect(glitch[0]!.detail).toBe("A falling with B=1 C=1: Y glitches to 0 and back between t=2 and t=3");
+    expect(r.passed).toBe(false);
+  });
+
+  it("static-hazard: the 4-gate product-of-sums form dodges that one glitch but has the dual static-0 hazard", () => {
+    // Y = (A + C)·(A' + B) is the same function with fewer gates and is hazard-free for B=C=1,
+    // which is why the grader tests every single-input change rather than one hand-picked case.
+    const ch = getChallenge("static-hazard")!;
+    const c: Circuit = {
+      components: [
+        ...toCircuit(ch.start).components.filter((x) => ["A", "B", "C", "Y"].includes(x.id)),
+        { id: "n", type: "NOT" }, { id: "p", type: "OR" }, { id: "q", type: "OR" }, { id: "m", type: "AND" },
+      ],
+      wires: [
+        W("A", "y", "n", "a"), W("A", "y", "p", "a"), W("C", "y", "p", "b"),
+        W("n", "y", "q", "a"), W("B", "y", "q", "b"),
+        W("p", "y", "m", "a"), W("q", "y", "m", "b"), W("m", "y", "Y", "a"),
+      ],
+    };
+    const r = grade(ch, c);
+    expect(r.checks.find((k) => k.id === "function")!.ok).toBe(true);
+    expect(r.checks.find((k) => k.id === "gates")!.ok).toBe(true);
+    const glitch = r.checks.find((k) => k.id === "glitch")!;
+    expect(glitch.ok).toBe(false);
+    expect(glitch.detail).toBe("A rising with B=0 C=0: Y glitches to 1 and back between t=2 and t=3");
+    expect(r.passed).toBe(false);
+  });
+
+  it("late-arrival: the start takes 7, the balanced tree 6, D-last 5", () => {
+    const ch = getChallenge("late-arrival")!;
+    const delay = (c: Circuit) => grade(ch, c).checks.find((k) => k.id === "delay")!;
+    expect(delay(toCircuit(ch.start)).detail).toBe("Your slowest path is 7: D → g1 → g2 → g3 → Y");
+
+    const balanced: Circuit = {
+      components: toCircuit(ch.start).components,
+      wires: [
+        W("A", "y", "g1", "a"), W("B", "y", "g1", "b"),
+        W("C", "y", "g2", "a"), W("D", "y", "g2", "b"),
+        W("g1", "y", "g3", "a"), W("g2", "y", "g3", "b"), W("g3", "y", "Y", "a"),
+      ],
+    };
+    const b = grade(ch, balanced);
+    expect(b.checks.find((k) => k.id === "function")!.ok).toBe(true); // right answer...
+    expect(delay(balanced).ok).toBe(false); // ...but too slow: the earlier level's trick backfires here
+    expect(delay(balanced).detail).toContain("slowest path is 6");
+    expect(b.passed).toBe(false);
+  });
+
+  it("players cannot cheat timing by editing delay or arrival values in their circuit", () => {
+    const hazard = getChallenge("static-hazard")!;
+    const zeroDelays: Circuit = {
+      ...toCircuit(hazard.start),
+      components: toCircuit(hazard.start).components.map((c) => ({ ...c, params: { delay: 0 } })),
+    };
+    expect(grade(hazard, zeroDelays).passed).toBe(false);
+
+    const late = getChallenge("late-arrival")!;
+    const fakeArrival: Circuit = {
+      ...toCircuit(late.start),
+      components: toCircuit(late.start).components.map((c) => (c.id === "D" ? { ...c, params: { arrival: 0 } } : c)),
+    };
+    const d = grade(late, fakeArrival).checks.find((k) => k.id === "delay")!;
+    expect(d.ok).toBe(false);
+    expect(d.detail).toContain("slowest path is 7");
   });
 });
 

@@ -1,6 +1,6 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { Fragment } from "react";
-import { getComponentDef, type Logic4 } from "@chip/engine";
+import { DEFAULT_GATE_DELAY, getComponentDef, type Logic4 } from "@chip/engine";
 import { hasValue, useStore, type GateNode as GateNodeType } from "./store";
 
 export const valueColor = (v: Logic4 | undefined): string =>
@@ -19,6 +19,7 @@ export function GateNode({ id, data }: NodeProps<GateNodeType>) {
   const def = getComponentDef(data.type);
   const sim = useStore((s) => s.sim);
   const toggleInput = useStore((s) => s.toggleInput);
+  const onCritical = useStore((s) => s.timing?.critical?.path.includes(id) ?? false);
   if (!def) return <div className="gate">Unknown: {data.type}</div>;
 
   const outVal = def.outputs[0] ? sim.values[`${id}.${def.outputs[0]}`] : undefined;
@@ -41,9 +42,20 @@ export function GateNode({ id, data }: NodeProps<GateNodeType>) {
     <div
       className={`gate ${isInput ? "gate-input" : ""} ${isClock ? "gate-clock" : ""} ${
         def.kind === "seq" ? "gate-seq" : ""
-      } ${isOutput ? "gate-output" : ""}`}
+      } ${isOutput ? "gate-output" : ""} ${onCritical ? "gate-critical" : ""}`}
       style={{ height, borderColor: isOutput ? valueColor(inVal) : undefined }}
     >
+      {isInput && data.arrival !== undefined && data.arrival > 0 && (
+        <span className="delay-badge" title="Arrival time (when this input becomes valid)">@{data.arrival}</span>
+      )}
+      {!isInput && !isOutput && (
+        <span
+          className={`delay-badge ${data.delay !== undefined ? "custom" : ""}`}
+          title={def.kind === "seq" ? "Clock-to-Q delay" : "Propagation delay"}
+        >
+          Δ{data.delay ?? DEFAULT_GATE_DELAY}
+        </span>
+      )}
       {def.inputs.map((p, i) => (
         <Fragment key={p}>
           <Handle

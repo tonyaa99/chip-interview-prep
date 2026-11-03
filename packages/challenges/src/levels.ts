@@ -19,12 +19,23 @@ function build(comps: [id: string, type: string][], wires: string[]): Circuit {
 }
 
 /** Attach editor positions to a circuit to make it a loadable start state. */
-function startFrom(circuit: Circuit, pos: Record<string, [number, number]>): StartCircuit {
+function startFrom(
+  circuit: Circuit,
+  pos: Record<string, [number, number]>,
+  timing: Record<string, { delay?: number; arrival?: number }> = {},
+): StartCircuit {
   return {
     version: 1,
     nodes: circuit.components.map((c) => {
       const [x, y] = pos[c.id] ?? [300, 100];
-      return { id: c.id, type: c.type, x, y, ...(c.type === "INPUT" ? { value: 0 as const } : {}) };
+      return {
+        id: c.id,
+        type: c.type,
+        x,
+        y,
+        ...(c.type === "INPUT" ? { value: 0 as const } : {}),
+        ...(timing[c.id] ?? {}),
+      };
     }),
     edges: circuit.wires.map((w) => ({
       source: w.from.comp,
@@ -260,6 +271,82 @@ const balanceTree: Challenge = (() => {
   };
 })();
 
+const staticHazard: Challenge = (() => {
+  const start = build(
+    [["A", "INPUT"], ["B", "INPUT"], ["C", "INPUT"], ["n", "NOT"], ["g1", "AND"], ["g2", "AND"], ["o", "OR"], ["Y", "OUTPUT"]],
+    ["A>g1.a", "B>g1.b", "A>n.a", "n>g2.a", "C>g2.b", "g1>o.a", "g2>o.b", "o>Y.a"],
+  );
+  return {
+    id: "static-hazard",
+    title: "Kill the glitch",
+    kind: "debug",
+    roles: ["post-silicon", "verification", "logic-design"],
+    difficulty: 3,
+    prompt:
+      "Y = A·B + A'·C passes every truth-table test. But every gate takes 1 time unit, and the inverter on A makes the A' path slower. " +
+      "With B = C = 1 and Y = 1, watch what happens when A falls from 1 to 0: Y should stay at 1, yet it briefly drops. " +
+      "Use the Timing tab to trace it, then change the circuit so Y stays solid while computing the same function. " +
+      "Your circuit is tested on every single-input change, so a trick that only fixes this one case will not pass.",
+    start: startFrom(start, { ...ioPositions(["A", "B", "C"], ["Y"], 700), n: [200, 160], g1: [330, 20], g2: [330, 150], o: [500, 90] }),
+    goal: {
+      kind: "equivalent",
+      reference: build(
+        [["A", "INPUT"], ["B", "INPUT"], ["C", "INPUT"], ["n", "NOT"], ["g1", "AND"], ["g2", "AND"], ["o", "OR"], ["Y", "OUTPUT"]],
+        ["A>g1.a", "B>g1.b", "A>n.a", "n>g2.a", "C>g2.b", "g1>o.a", "g2>o.b", "o>Y.a"],
+      ),
+    },
+    allowedTypes: ["NOT", "AND", "OR"],
+    maxGates: 6,
+    par: 6,
+    glitchFree: "single-input-changes",
+    hints: [
+      "Trace A falling in the Timing tab: g1 turns off one step before g2 turns on, and for a moment neither is 1.",
+      "On a Karnaugh map, A·B and A'·C are two groups that touch but do not overlap. The glitch happens when you step between them.",
+      "Add a third product term that covers the gap: the one that is 1 whenever B=1 and C=1, whatever A is.",
+    ],
+  };
+})();
+
+const lateArrival: Challenge = (() => {
+  const start = build(
+    [["A", "INPUT"], ["B", "INPUT"], ["C", "INPUT"], ["D", "INPUT"], ["g1", "AND"], ["g2", "AND"], ["g3", "AND"], ["Y", "OUTPUT"]],
+    ["D>g1.a", "A>g1.b", "g1>g2.a", "B>g2.b", "g2>g3.a", "C>g3.b", "g3>Y.a"],
+  );
+  return {
+    id: "late-arrival",
+    title: "The late signal",
+    kind: "optimize",
+    roles: ["physical", "logic-design"],
+    difficulty: 3,
+    prompt:
+      "Y = A·B·C·D. Inputs A, B and C are ready at time 0, but D comes from a slow block and only arrives at time 4. " +
+      "Each AND takes 1 time unit. As wired, D passes through all three gates, so Y is valid at time 7. " +
+      "Restructure the same three ANDs so Y is valid by time 5. " +
+      "(Hint: the balanced tree from the earlier level is not the answer here.)",
+    start: startFrom(
+      start,
+      { ...ioPositions(["A", "B", "C", "D"], ["Y"], 720), g1: [240, 40], g2: [400, 110], g3: [560, 180] },
+      { D: { arrival: 4 } },
+    ),
+    goal: {
+      kind: "equivalent",
+      reference: build(
+        [["A", "INPUT"], ["B", "INPUT"], ["C", "INPUT"], ["D", "INPUT"], ["g1", "AND"], ["g2", "AND"], ["g3", "AND"], ["Y", "OUTPUT"]],
+        ["A>g1.a", "B>g1.b", "g1>g2.a", "C>g2.b", "g2>g3.a", "D>g3.b", "g3>Y.a"],
+      ),
+    },
+    allowedTypes: ["AND"],
+    maxGates: 3,
+    maxDelay: 5,
+    par: 3,
+    hints: [
+      "Find the slowest path: it is D, arriving at 4, then through all three gates.",
+      "Which signals are ready early? Combine those first.",
+      "D must pass through at least one gate, so 5 is the best possible. Put D at the very last gate.",
+    ],
+  };
+})();
+
 export const challenges: Challenge[] = [
   xorFromNand,
   absorption,
@@ -269,6 +356,8 @@ export const challenges: Challenge[] = [
   fullAdder,
   mux4,
   balanceTree,
+  staticHazard,
+  lateArrival,
 ].map((c) => ({ ...c, explanation: explanations[c.id] ?? [] }));
 
 export const getChallenge = (id: string): Challenge | undefined => challenges.find((c) => c.id === id);
