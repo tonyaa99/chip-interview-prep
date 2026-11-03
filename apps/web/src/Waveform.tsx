@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { Logic4 } from "@chip/engine";
-import { valueColor } from "./GateNode";
+import { valueColor } from "./signal";
 import { useStore } from "./store";
 
 const ROW_H = 30;
@@ -49,7 +49,7 @@ export function Waveform() {
                     x2={trace.length * STEP_W}
                     y1={(row + 1) * ROW_H}
                     y2={(row + 1) * ROW_H}
-                    stroke="#1f2937"
+                    stroke="var(--grid)"
                   />
                   {trace.map((s, i) => {
                     const v = s[name];
@@ -65,7 +65,7 @@ export function Waveform() {
                           y={row * ROW_H + PAD}
                           width={STEP_W}
                           height={ROW_H - 2 * PAD}
-                          fill="#f59e0b"
+                          fill="var(--signal-x)"
                           opacity={0.45}
                         />
                       );

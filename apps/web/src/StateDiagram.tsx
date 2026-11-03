@@ -29,8 +29,8 @@ function look(a: FsmAnalysis, s: number) {
   const reachable = a.reachable.includes(s);
   const stuck = a.cannotReturn.includes(s);
   return {
-    fill: stuck ? "#3b1518" : "#1e293b",
-    stroke: stuck ? "#ef4444" : reachable ? "#64748b" : "#94a3b8",
+    fill: stuck ? "var(--bad-bg)" : "var(--raised)",
+    stroke: stuck ? "var(--hazard)" : reachable ? "var(--signal-0)" : "var(--signal-z)",
     dashed: !reachable,
   };
 }
@@ -52,7 +52,7 @@ function Diagram({ fsm, a }: { fsm: Fsm; a: FsmAnalysis }) {
     <svg width={size} height={size} role="img" aria-label="State diagram">
       <defs>
         <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-          <path d="M 0 0 L 10 5 L 0 10 z" fill="#94a3b8" />
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--text-muted)" />
         </marker>
       </defs>
 
@@ -62,7 +62,7 @@ function Diagram({ fsm, a }: { fsm: Fsm; a: FsmAnalysis }) {
         const to = nodes[e.to]!;
         const label = describeInputs(fsm, e.inputs);
         const trap = a.cannotReturn.includes(e.from);
-        const stroke = trap ? "#f87171" : "#94a3b8";
+        const stroke = trap ? "var(--hazard)" : "var(--text-muted)";
 
         if (e.to === e.from) {
           const u = { x: Math.cos(from.ang), y: Math.sin(from.ang) };
@@ -80,7 +80,7 @@ function Diagram({ fsm, a }: { fsm: Fsm; a: FsmAnalysis }) {
                 markerEnd="url(#arrow)"
               />
               {label && (
-                <text x={out.x} y={out.y} textAnchor="middle" dominantBaseline="middle" fontSize={11} fill="#cbd5e1">
+                <text x={out.x} y={out.y} textAnchor="middle" dominantBaseline="middle" fontSize={11} fill="var(--text)">
                   {label}
                 </text>
               )}
@@ -100,7 +100,7 @@ function Diagram({ fsm, a }: { fsm: Fsm; a: FsmAnalysis }) {
           <g key={k}>
             <path d={`M ${s.x} ${s.y} Q ${ctrl.x} ${ctrl.y} ${en.x} ${en.y}`} fill="none" stroke={stroke} strokeWidth={1.6} markerEnd="url(#arrow)" />
             {label && (
-              <text x={lp.x} y={lp.y} textAnchor="middle" dominantBaseline="middle" fontSize={11} fill="#cbd5e1">
+              <text x={lp.x} y={lp.y} textAnchor="middle" dominantBaseline="middle" fontSize={11} fill="var(--text)">
                 {label}
               </text>
             )}
@@ -112,9 +112,9 @@ function Diagram({ fsm, a }: { fsm: Fsm; a: FsmAnalysis }) {
         const l = look(a, i);
         return (
           <g key={i}>
-            {i === a.reset && <circle cx={p.x} cy={p.y} r={NODE_R + 5} fill="none" stroke="#60a5fa" strokeWidth={2} />}
+            {i === a.reset && <circle cx={p.x} cy={p.y} r={NODE_R + 5} fill="none" stroke="var(--accent)" strokeWidth={2} />}
             <circle cx={p.x} cy={p.y} r={NODE_R} fill={l.fill} stroke={l.stroke} strokeWidth={2} strokeDasharray={l.dashed ? "5 4" : undefined} />
-            <text x={p.x} y={p.y} textAnchor="middle" dominantBaseline="middle" fontSize={14} fontWeight={700} fill="#e2e8f0" fontFamily="ui-monospace, Consolas, monospace">
+            <text x={p.x} y={p.y} textAnchor="middle" dominantBaseline="middle" fontSize={14} fontWeight={700} fill="var(--text)" fontFamily="ui-monospace, Consolas, monospace">
               {stateLabel(fsm, i)}
             </text>
           </g>

@@ -116,7 +116,21 @@ interface State {
   onEdgesChange: (c: EdgeChange[]) => void;
   onConnect: (c: Connection) => void;
   isValidConnection: (c: Connection | Edge) => boolean;
-  addNode: (type: string) => void;
+  /** Add a part. Without a position it lands in a staggered default spot; with one it is snapped to the grid. */
+  addNode: (type: string, position?: { x: number; y: number }) => void;
+  /** Incremented whenever a whole circuit is swapped in (load, challenge, clear) so the canvas can re-fit the view. */
+  layoutVersion: number;
+  /** In-memory clipboard for copy/paste (not the system clipboard). */
+  clipboard: { nodes: GateNode[]; edges: Edge[] } | null;
+  /** How many times the current clipboard was pasted, so repeated pastes cascade instead of stacking. */
+  pasteCount: number;
+  /** Copy the selected parts and the wires between them. Returns how many parts were copied. */
+  copySelection: () => number;
+  /** Paste the clipboard as new, selected parts. Returns how many were pasted (0 if nothing was allowed). */
+  paste: () => number;
+  /** Copy then paste the selection in one step. */
+  duplicateSelection: () => number;
+  selectAll: () => void;
   /** Flip an INPUT or CLOCK between 0 and 1. */
   toggleInput: (id: string) => void;
   /** Flip every CLOCK (one half-period). */
@@ -144,6 +158,9 @@ interface State {
 }
 
 const MAX_HISTORY = 100;
+const GRID = 16;
+const snap = (v: number): number => Math.round(v / GRID) * GRID;
+const PASTE_OFFSET = 24;
 
 // ---- Save / load (JSON file + localStorage autosave) ----
 
@@ -304,11 +321,14 @@ export const useStore = create<State>((set, get) => {
     mode: "sandbox" as Mode,
     challengeId: null,
     progress: loadProgress(),
+    layoutVersion: 0,
+    clipboard: null,
+    pasteCount: 0,
 
     enterSandbox: () => {
       const snap = restoreFrom(STORAGE_KEY) ?? { nodes: [], edges: [] };
       set({ period: null });
-      set({ mode: "sandbox", challengeId: null, past: [], future: [], ...settle(snap.nodes, snap.edges, true) });
+      set({ mode: "sandbox", challengeId: null, past: [], future: [], layoutVersion: get().layoutVersion + 1, ...settle(snap.nodes, snap.edges, true) });
       set({ trace: [sampleOf(get().nodes, get().sim)] });
     },
 
@@ -317,7 +337,7 @@ export const useStore = create<State>((set, get) => {
       if (!ch) return;
       const snap = restoreFrom(storageKey("challenge", id)) ?? deserialize(ch.start);
       set({ period: ch.period ?? null }); // so the Timing panel shows the level's real slack
-      set({ mode: "challenge", challengeId: id, past: [], future: [], ...settle(snap.nodes, snap.edges, true) });
+      set({ mode: "challenge", challengeId: id, past: [], future: [], layoutVersion: get().layoutVersion + 1, ...settle(snap.nodes, snap.edges, true) });
       set({ trace: [sampleOf(get().nodes, get().sim)] });
     },
 
@@ -326,7 +346,7 @@ export const useStore = create<State>((set, get) => {
       if (!ch) return;
       const snap = deserialize(ch.start);
       push();
-      set(settle(snap.nodes, snap.edges, true));
+      set({ layoutVersion: get().layoutVersion + 1, ...settle(snap.nodes, snap.edges, true) });
     },
 
     recordResult: (id, result) => {
@@ -369,7 +389,7 @@ export const useStore = create<State>((set, get) => {
 
     onConnect: (conn) => {
       push();
-      set(settle(get().nodes, addEdge({ ...conn, type: "default" }, get().edges)));
+      set(settle(get().nodes, addEdge({ ...conn, type: "smoothstep" }, get().edges)));
     },
 
     // One driver per input pin, and no wiring a component to itself.
@@ -377,18 +397,77 @@ export const useStore = create<State>((set, get) => {
       c.source !== c.target &&
       !get().edges.some((e) => e.target === c.target && e.targetHandle === c.targetHandle),
 
-    addNode: (type) => {
+    addNode: (type, position) => {
       push();
       const { nodes, edges } = get();
       const n = nodes.length;
       const node: GateNode = {
         id: nextId(type, nodes),
         type: "gate",
-        position: { x: 120 + (n % 5) * 40, y: 80 + (n % 7) * 50 },
+        position: position
+          ? { x: snap(position.x), y: snap(position.y) }
+          : { x: 120 + (n % 5) * 40, y: 80 + (n % 7) * 50 },
         data: hasValue(type) ? { type, value: 0 } : { type },
+        selected: true,
       };
-      set(settle([...nodes, node], edges));
+      // The new part is the selection, so it is easy to see where it landed.
+      set(settle([...nodes.map((x) => (x.selected ? { ...x, selected: false } : x)), node], edges));
     },
+
+    copySelection: () => {
+      const { nodes, edges } = get();
+      const picked = nodes.filter((n) => n.selected);
+      if (picked.length === 0) return 0;
+      const ids = new Set(picked.map((n) => n.id));
+      set({
+        clipboard: {
+          nodes: picked.map((n) => ({ ...n, selected: false })),
+          edges: edges.filter((e) => ids.has(e.source) && ids.has(e.target)),
+        },
+        pasteCount: 0,
+      });
+      return picked.length;
+    },
+
+    paste: () => {
+      const { clipboard, nodes, edges, mode, challengeId, pasteCount } = get();
+      if (!clipboard) return 0;
+      // In a challenge only the level's own parts may be added (no extra INPUT/OUTPUT/CLOCK).
+      const allowed = mode === "challenge" && challengeId ? getChallenge(challengeId)?.allowedTypes : undefined;
+      const usable = clipboard.nodes.filter((n) => !allowed || allowed.includes(n.data.type));
+      if (usable.length === 0) return 0;
+
+      push();
+      const k = pasteCount + 1;
+      const working: GateNode[] = [...nodes];
+      const idMap = new Map<string, string>();
+      for (const n of usable) {
+        const id = nextId(n.data.type, working);
+        idMap.set(n.id, id);
+        working.push({
+          ...n,
+          id,
+          position: { x: n.position.x + PASTE_OFFSET * k, y: n.position.y + PASTE_OFFSET * k },
+          selected: true,
+        });
+      }
+      const pasted = working.slice(nodes.length);
+      const newEdges: Edge[] = clipboard.edges.flatMap((e) => {
+        const source = idMap.get(e.source);
+        const target = idMap.get(e.target);
+        if (!source || !target) return []; // an end of this wire was not pasted
+        return [{ ...e, id: `${source}.${e.sourceHandle}-${target}.${e.targetHandle}`, source, target, selected: false }];
+      });
+      set({
+        pasteCount: k,
+        ...settle([...nodes.map((x) => (x.selected ? { ...x, selected: false } : x)), ...pasted], [...edges, ...newEdges]),
+      });
+      return pasted.length;
+    },
+
+    duplicateSelection: () => (get().copySelection() === 0 ? 0 : get().paste()),
+
+    selectAll: () => set({ nodes: get().nodes.map((n) => (n.selected ? n : { ...n, selected: true })) }),
 
     toggleInput: (id) => {
       const nodes = get().nodes.map((n) =>
@@ -419,14 +498,14 @@ export const useStore = create<State>((set, get) => {
 
     load: (nodes, edges) => {
       push();
-      set({ ...settle(nodes, edges, true), trace: [] });
+      set({ layoutVersion: get().layoutVersion + 1, ...settle(nodes, edges, true), trace: [] });
       const s = get();
       set({ trace: [sampleOf(s.nodes, s.sim)] });
     },
 
     clear: () => {
       push();
-      set({ ...settle([], [], true), trace: [] });
+      set({ layoutVersion: get().layoutVersion + 1, ...settle([], [], true), trace: [] });
     },
 
     undo: () => {

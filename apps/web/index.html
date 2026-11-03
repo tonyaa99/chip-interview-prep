@@ -3,7 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Logic Sandbox</title>
+    <meta name="color-scheme" content="light dark" />
+    <title>Logic Lab</title>
+    <script>
+      // Apply a saved light/dark choice before first paint so there is no flash.
+      // "Follow system" is handled by the stylesheet's prefers-color-scheme rule.
+      try {
+        var p = JSON.parse(localStorage.getItem("chip-ui-v1") || "{}").themePref;
+        if (p === "light" || p === "dark") document.documentElement.setAttribute("data-theme", p);
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -8,7 +8,7 @@ import {
   type Stimulus,
   type TimedResult,
 } from "@chip/engine";
-import { valueColor } from "./GateNode";
+import { valueColor } from "./signal";
 import { hasValue, toCircuit, useStore } from "./store";
 
 const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
@@ -66,8 +66,7 @@ export function TimingPanel() {
   const failing = timing?.paths.filter((p) => p.slack !== undefined && p.slack < 0) ?? [];
 
   return (
-    <section>
-      <h2>Timing</h2>
+    <>
       {editable && (
         <div className="selected-box">
           <div className="muted">
@@ -124,7 +123,7 @@ export function TimingPanel() {
             : `Timing violated: ${failing.map((p) => `${p.endpoint} (slack ${fmt(p.slack!)})`).join(", ")}`}
         </p>
       )}
-    </section>
+    </>
   );
 }
 
@@ -238,20 +237,20 @@ export function TimingDiagram() {
               <svg width={x(endT)} height={names.length * ROW_H + 22}>
                 {Array.from({ length: Math.floor(endT) + 1 }, (_, t) => (
                   <g key={t}>
-                    <line x1={x(t)} x2={x(t)} y1={18} y2={names.length * ROW_H + 22} stroke="#1f2937" />
-                    <text x={x(t) + 3} y={12} fontSize={10} fill="#94a3b8">{t}</text>
+                    <line x1={x(t)} x2={x(t)} y1={18} y2={names.length * ROW_H + 22} stroke="var(--grid)" />
+                    <text x={x(t) + 3} y={12} fontSize={10} fill="var(--text-muted)">{t}</text>
                   </g>
                 ))}
                 <g transform="translate(0 22)">
                   {r.violations.map((v, i) => (
                     <g key={`v${i}`}>
-                      <line x1={x(v.edgeTime)} x2={x(v.edgeTime)} y1={-4} y2={names.length * ROW_H} stroke="#ef4444" strokeDasharray="4 3" strokeWidth={1.5} />
+                      <line x1={x(v.edgeTime)} x2={x(v.edgeTime)} y1={-4} y2={names.length * ROW_H} stroke="var(--hazard)" strokeDasharray="4 3" strokeWidth={1.5} />
                       <rect
                         x={x(v.kind === "setup" ? v.dChangeTime : v.edgeTime)}
                         y={-4}
                         width={Math.max(Math.abs(x(v.edgeTime) - x(v.dChangeTime)), 3)}
                         height={names.length * ROW_H + 4}
-                        fill="#ef4444"
+                        fill="var(--hazard)"
                         opacity={0.12}
                       />
                     </g>
@@ -268,7 +267,7 @@ export function TimingDiagram() {
                             y={row * ROW_H + 2}
                             width={Math.max(x(h.end) - x(h.start), 3)}
                             height={ROW_H - 4}
-                            fill={r.hazards.includes(h) ? "#ef4444" : "#f59e0b"}
+                            fill={r.hazards.includes(h) ? "var(--hazard)" : "var(--signal-x)"}
                             opacity={0.28}
                           />
                         ))}
@@ -278,7 +277,7 @@ export function TimingDiagram() {
                           const x1 = x(next ? next.t : endT);
                           const prev = tr[i - 1];
                           if (c.value === "X" || c.value === "Z") {
-                            return <rect key={i} x={x0} y={row * ROW_H + PAD} width={x1 - x0} height={ROW_H - 2 * PAD} fill="#f59e0b" opacity={0.45} />;
+                            return <rect key={i} x={x0} y={row * ROW_H + PAD} width={x1 - x0} height={ROW_H - 2 * PAD} fill="var(--signal-x)" opacity={0.45} />;
                           }
                           return (
                             <g key={i}>

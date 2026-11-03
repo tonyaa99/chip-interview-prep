@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useMemo, useState } from "react";
 import { challenges, getChallenge, grade, type ExplanationSection, type GradeResult } from "@chip/challenges";
 import { metrics } from "@chip/engine";
+import { Modal } from "./Modal";
+import { nextChallengeId, summarizeProgress } from "./progress";
 import { toCircuit, useStore } from "./store";
+import { notify } from "./notifications";
 
 const KIND_LABEL = { implement: "Build", optimize: "Optimize", debug: "Debug" } as const;
 const ROLE_LABEL = {
@@ -12,7 +14,8 @@ const ROLE_LABEL = {
   physical: "Physical",
 } as const;
 
-/** Centered pop-up: closes on Esc, the X button, or a click on the dimmed backdrop. */
+const dots = (n: number) => "●".repeat(n) + "○".repeat(3 - n);
+
 function ExplanationModal({
   title,
   sections,
@@ -22,44 +25,16 @@ function ExplanationModal({
   sections: ExplanationSection[];
   onClose: () => void;
 }) {
-  const closeRef = useRef<HTMLButtonElement>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-
-  // Runs once per open: focus the close button and listen for Esc.
-  useEffect(() => {
-    closeRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCloseRef.current();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
-
-  return createPortal(
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={`${title}: explanation`}>
-        <header className="modal-head">
-          <div>
-            <div className="modal-kicker">Explanation</div>
-            <h2 className="modal-title">{title}</h2>
-          </div>
-          <button ref={closeRef} className="modal-close" onClick={onClose} aria-label="Close explanation">
-            ✕
-          </button>
-        </header>
-        <div className="modal-body">
-          {sections.map((s, i) => (
-            <section key={i}>
-              <h3>{s.title}</h3>
-              <div className={s.mono ? "exp-text mono" : "exp-text"}>{s.body}</div>
-            </section>
-          ))}
-          <p className="modal-note">Notation: X' = NOT X, X·Y = AND, X + Y = OR, X⊕Y = XOR.</p>
-        </div>
-      </div>
-    </div>,
-    document.body,
+  return (
+    <Modal kicker="Explanation" title={title} onClose={onClose}>
+      {sections.map((s, i) => (
+        <section key={i}>
+          <h3>{s.title}</h3>
+          <div className={s.mono ? "exp-text mono" : "exp-text"}>{s.body}</div>
+        </section>
+      ))}
+      <p className="modal-note">Notation: X' = NOT X, X·Y = AND, X + Y = OR, X⊕Y = XOR.</p>
+    </Modal>
   );
 }
 
@@ -67,8 +42,18 @@ export function LevelList() {
   const challengeId = useStore((s) => s.challengeId);
   const progress = useStore((s) => s.progress);
   const enterChallenge = useStore((s) => s.enterChallenge);
+  const sum = summarizeProgress(progress);
   return (
     <div className="levels">
+      <div className="progress-head">
+        <span>
+          <strong>{sum.solved}</strong> / {sum.total} solved
+        </span>
+        {sum.optimal > 0 && <span className="muted">· {sum.optimal} ★ optimal</span>}
+      </div>
+      <div className="progress-bar" role="progressbar" aria-label="Levels solved" aria-valuemin={0} aria-valuemax={sum.total} aria-valuenow={sum.solved}>
+        <span style={{ width: `${sum.total ? (sum.solved / sum.total) * 100 : 0}%` }} />
+      </div>
       {challenges.map((c, i) => {
         const p = progress[c.id];
         return (
@@ -76,10 +61,11 @@ export function LevelList() {
             key={c.id}
             className={`level ${c.id === challengeId ? "active" : ""}`}
             onClick={() => enterChallenge(c.id)}
-            title={p ? `Best: ${p.bestGates} gates` : undefined}
+            title={`${KIND_LABEL[c.kind]}${p ? ` · best: ${p.bestGates} gates` : ""}`}
           >
             <span className="level-num">{i + 1}</span>
             <span className="level-title">{c.title}</span>
+            <span className="level-dots" aria-label={`Difficulty ${c.difficulty} of 3`}>{dots(c.difficulty)}</span>
             <span className="level-status">{p ? (p.rating === "optimal" ? "★" : "✓") : ""}</span>
           </button>
         );
@@ -104,6 +90,7 @@ export function ChallengePanel() {
   const timing = useStore((s) => s.timing);
   const recordResult = useStore((s) => s.recordResult);
   const resetChallenge = useStore((s) => s.resetChallenge);
+  const enterChallenge = useStore((s) => s.enterChallenge);
   const [shown, setShown] = useState<Record<string, number>>({});
   const [openExp, setOpenExp] = useState<Record<string, boolean>>({});
   const [result, setResult] = useState<{ id: string; sig: string; r: GradeResult } | null>(null);
@@ -118,11 +105,13 @@ export function ChallengePanel() {
   const best = progress[ch.id];
   const solvedNow = current?.passed === true;
   const expOpen = openExp[ch.id] ?? false;
+  const next = nextChallengeId(ch.id);
 
   const check = () => {
     const r = grade(ch, toCircuit(nodes, edges));
     setResult({ id: ch.id, sig, r });
     recordResult(ch.id, r);
+    if (r.passed) notify.success(r.rating === "optimal" ? `Optimal! ${ch.title} solved in ${r.gateCount} gates.` : `Solved: ${ch.title}.`);
   };
 
   return (
@@ -131,7 +120,7 @@ export function ChallengePanel() {
         <h3>{ch.title}</h3>
         <div className="ch-tags">
           <span className="tag">{KIND_LABEL[ch.kind]}</span>
-          <span className="tag" title="Difficulty">{"●".repeat(ch.difficulty)}{"○".repeat(3 - ch.difficulty)}</span>
+          <span className="tag" title="Difficulty">{dots(ch.difficulty)}</span>
           {ch.roles.map((r) => <span key={r} className="tag role">{ROLE_LABEL[r]}</span>)}
         </div>
       </div>
@@ -207,6 +196,15 @@ export function ChallengePanel() {
               </li>
             ))}
           </ul>
+          {current.passed && (
+            <div className="next-row">
+              {next ? (
+                <button className="primary" onClick={() => enterChallenge(next)}>Next level →</button>
+              ) : (
+                <span className="muted">That was the last level. You have finished them all.</span>
+              )}
+            </div>
+          )}
         </div>
       )}
       {ch.explanation && ch.explanation.length > 0 && (
