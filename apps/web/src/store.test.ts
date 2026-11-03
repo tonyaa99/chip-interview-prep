@@ -27,6 +27,40 @@ describe("save / load", () => {
   });
 });
 
+describe("sequential state in the store", () => {
+  it("toggle flop: X until reset, then Q flips on each rising edge; waveform records it", () => {
+    const s = useStore.getState();
+    s.clear();
+    for (const t of ["CLOCK", "INPUT", "DFF", "NOT", "OUTPUT"]) useStore.getState().addNode(t);
+    const c = (src: string, sh: string, dst: string, dh: string) =>
+      useStore.getState().onConnect({ source: src, sourceHandle: sh, target: dst, targetHandle: dh });
+    c("CLOCK1", "y", "DFF1", "clk");
+    c("A", "y", "DFF1", "rst");
+    c("DFF1", "q", "NOT1", "a");
+    c("NOT1", "y", "DFF1", "d");
+    c("DFF1", "q", "Y1", "a");
+
+    const q = () => useStore.getState().sim.outputs.Y1;
+    expect(q()).toBe("X"); // uninitialized
+
+    useStore.getState().toggleInput("A"); // RST=1 -> Q=0 immediately
+    expect(q()).toBe(0);
+    useStore.getState().toggleInput("A"); // RST=0
+
+    const seen: unknown[] = [];
+    for (let i = 0; i < 8; i++) {
+      useStore.getState().tickClock();
+      seen.push(q());
+    }
+    // 8 half-cycles = 4 rising edges: 0 -> 1 -> 0 -> 1 -> 0 (changes only on rising edges)
+    expect(seen).toEqual([1, 1, 0, 0, 1, 1, 0, 0]);
+    expect(useStore.getState().trace.length).toBeGreaterThan(8);
+
+    useStore.getState().resetSim(); // back to power-up
+    expect(q()).toBe("X");
+  });
+});
+
 describe("undo / redo", () => {
   it("undoes and redoes adding a node and deleting it with its wires", () => {
     const s = useStore.getState();

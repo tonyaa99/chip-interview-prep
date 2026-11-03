@@ -1,5 +1,14 @@
 import type { Logic4 } from "./logic4";
-import { pinKey, type Circuit, type PinValues } from "./netlist";
+import {
+  pinKey,
+  type Circuit,
+  type ComponentDef,
+  type Params,
+  type PinValues,
+  type SeqDef,
+  type SeqState,
+  type SeqStates,
+} from "./netlist";
 import { getComponentDef } from "./registry";
 
 export interface Issue {
@@ -17,6 +26,9 @@ export interface SimResult {
   loopComponents: string[];
   issues: Issue[];
 }
+
+const isSeq = (d: ComponentDef | undefined): d is SeqDef => d?.kind === "seq";
+const isDriven = (type: string) => type === "INPUT" || type === "CLOCK";
 
 /** Structural checks: unknown types/pins, multiple drivers, dangling wires. */
 export function validate(circuit: Circuit): Issue[] {
@@ -56,7 +68,7 @@ export function validate(circuit: Circuit): Issue[] {
     const def = getComponentDef(c.type);
     if (!def) continue;
     for (const p of def.inputs) {
-      if (!driven.has(`${c.id}.${p}`)) {
+      if (!driven.has(`${c.id}.${p}`) && def.defaults?.[p] === undefined) {
         issues.push({ level: "warning", message: `Input ${c.id}.${p} is unconnected (reads X)`, comp: c.id });
       }
     }
@@ -64,20 +76,33 @@ export function validate(circuit: Circuit): Issue[] {
   return issues;
 }
 
+const paramsOf = (comp: { params?: Params }): Params => ({ ...(comp.params ?? {}) });
+
+function initialStates(circuit: Circuit, prev: SeqStates): SeqStates {
+  const out: SeqStates = {};
+  for (const c of circuit.components) {
+    const def = getComponentDef(c.type);
+    if (isSeq(def)) out[c.id] = prev[c.id] ?? def.initialState(paramsOf(c));
+  }
+  return out;
+}
+
 /**
- * Evaluate a combinational circuit. Components are evaluated in topological order
- * (Kahn). Anything left over sits in or downstream of a loop and resolves to X.
- * `inputOverrides` maps INPUT component id -> value without mutating the circuit.
+ * Settle the combinational logic for the given stored state. Sequential components act
+ * as sources (their outputs come from state), so loops through flip-flops are legal.
+ * `inputOverrides` maps INPUT/CLOCK component id -> value without mutating the circuit.
  */
-export function simulate(circuit: Circuit, inputOverrides: Record<string, Logic4> = {}): SimResult {
+export function evaluate(
+  circuit: Circuit,
+  inputOverrides: Record<string, Logic4> = {},
+  states: SeqStates = {},
+): SimResult {
   const issues = validate(circuit);
   const values: Record<string, Logic4> = {};
-  const hasError = issues.some((i) => i.level === "error");
-  if (hasError) return { values, outputs: {}, loopComponents: [], issues };
+  if (issues.some((i) => i.level === "error")) return { values, outputs: {}, loopComponents: [], issues };
 
   const byId = new Map(circuit.components.map((c) => [c.id, c]));
-  // Map each driven input pin -> source pin key.
-  const source = new Map<string, string>();
+  const source = new Map<string, string>(); // driven input pin -> source pin
   const succ = new Map<string, Set<string>>();
   const indeg = new Map<string, number>();
   for (const c of circuit.components) {
@@ -86,12 +111,24 @@ export function simulate(circuit: Circuit, inputOverrides: Record<string, Logic4
   }
   for (const w of circuit.wires) {
     source.set(pinKey(w.to), pinKey(w.from));
+    // A wire into a sequential component is not a combinational dependency.
+    if (isSeq(getComponentDef(byId.get(w.to.comp)!.type))) continue;
     const s = succ.get(w.from.comp)!;
     if (!s.has(w.to.comp)) {
       s.add(w.to.comp);
       indeg.set(w.to.comp, indeg.get(w.to.comp)! + 1);
     }
   }
+
+  const readInputs = (id: string, def: ComponentDef): PinValues => {
+    const ins: PinValues = {};
+    for (const p of def.inputs) {
+      const src = source.get(`${id}.${p}`);
+      ins[p] = src === undefined ? (def.defaults?.[p] ?? "Z") : (values[src] ?? "X");
+      values[`${id}.${p}`] = ins[p]!;
+    }
+    return ins;
+  };
 
   const queue: string[] = [];
   for (const [id, d] of indeg) if (d === 0) queue.push(id);
@@ -102,16 +139,16 @@ export function simulate(circuit: Circuit, inputOverrides: Record<string, Logic4
     done.add(id);
     const comp = byId.get(id)!;
     const def = getComponentDef(comp.type)!;
-    const ins: PinValues = {};
-    for (const p of def.inputs) {
-      const src = source.get(`${id}.${p}`);
-      const v = src === undefined ? "Z" : values[src];
-      ins[p] = v ?? "X";
-      values[`${id}.${p}`] = ins[p]!;
+    let outs: PinValues;
+    if (isSeq(def)) {
+      const st = states[id] ?? def.initialState(paramsOf(comp));
+      outs = def.outputsOf(st);
+    } else {
+      const ins = readInputs(id, def);
+      const params = paramsOf(comp);
+      if (isDriven(comp.type) && id in inputOverrides) params.value = String(inputOverrides[id]);
+      outs = def.evaluate(ins, params);
     }
-    const params = { ...(comp.params ?? {}) };
-    if (comp.type === "INPUT" && id in inputOverrides) params.value = String(inputOverrides[id]);
-    const outs = def.evaluate(ins, params);
     for (const p of def.outputs) values[`${id}.${p}`] = outs[p] ?? "X";
     for (const n of succ.get(id)!) {
       const d = indeg.get(n)! - 1;
@@ -128,11 +165,72 @@ export function simulate(circuit: Circuit, inputOverrides: Record<string, Logic4
     issues.push({ level: "warning", message: `${id} is in or downstream of a combinational loop (X)`, comp: id });
   }
 
+  // Sequential inputs are read last, once everything feeding them has settled.
+  for (const comp of circuit.components) {
+    const def = getComponentDef(comp.type)!;
+    if (isSeq(def)) readInputs(comp.id, def);
+  }
+
   const outputs: Record<string, Logic4> = {};
   for (const c of circuit.components) {
     if (c.type === "OUTPUT") outputs[c.id] = values[`${c.id}.a`] ?? "X";
   }
   return { values, outputs, loopComponents, issues };
+}
+
+const MAX_SETTLE_ROUNDS = 32;
+
+const sameState = (a: SeqState, b: SeqState): boolean => {
+  for (const k of Object.keys(a)) if (a[k] !== b[k]) return false;
+  return true;
+};
+
+export interface StepResult {
+  result: SimResult;
+  states: SeqStates;
+}
+
+/**
+ * Advance the circuit after any input/clock change. Settles combinational logic, lets every
+ * sequential element update from the same pre-update snapshot (so flip-flops never race each
+ * other), and repeats until nothing changes (handles ripple clocks driven by other flops).
+ * Pure: pass the previous `states` in, get the new ones back.
+ */
+export function step(
+  circuit: Circuit,
+  inputOverrides: Record<string, Logic4> = {},
+  prevStates: SeqStates = {},
+): StepResult {
+  let states = initialStates(circuit, prevStates);
+  let result = evaluate(circuit, inputOverrides, states);
+  if (result.issues.some((i) => i.level === "error")) return { result, states };
+
+  for (let round = 0; round < MAX_SETTLE_ROUNDS; round++) {
+    const next: SeqStates = {};
+    let changed = false;
+    for (const comp of circuit.components) {
+      const def = getComponentDef(comp.type);
+      if (!isSeq(def)) continue;
+      const ins: PinValues = {};
+      for (const p of def.inputs) ins[p] = result.values[`${comp.id}.${p}`] ?? "X";
+      const ns = def.update(states[comp.id]!, ins);
+      next[comp.id] = ns;
+      if (!sameState(states[comp.id]!, ns)) changed = true;
+    }
+    if (!changed) return { result, states };
+    states = next;
+    result = evaluate(circuit, inputOverrides, states);
+  }
+  result.issues.push({
+    level: "warning",
+    message: `Circuit did not settle after ${MAX_SETTLE_ROUNDS} rounds (oscillation through sequential logic)`,
+  });
+  return { result, states };
+}
+
+/** One-shot evaluation from a fresh power-up state (sequential outputs start at their init, default X). */
+export function simulate(circuit: Circuit, inputOverrides: Record<string, Logic4> = {}): SimResult {
+  return step(circuit, inputOverrides, {}).result;
 }
 
 export interface TruthTableRow {

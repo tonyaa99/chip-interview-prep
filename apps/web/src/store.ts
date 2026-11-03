@@ -8,11 +8,22 @@ import {
   type Node,
   type NodeChange,
 } from "@xyflow/react";
-import { getComponentDef, simulate, type Circuit, type SimResult } from "@chip/engine";
+import {
+  getComponentDef,
+  step,
+  type Circuit,
+  type Logic4,
+  type SeqStates,
+  type SimResult,
+} from "@chip/engine";
 import { create } from "zustand";
 
 export type GateData = { type: string; value?: 0 | 1 } & Record<string, unknown>;
 export type GateNode = Node<GateData, "gate">;
+
+/** Components that are driven by the user (a switch or a clock) and carry a 0/1 value. */
+export const hasValue = (type: string): boolean => type === "INPUT" || type === "CLOCK";
+const isSequential = (type: string): boolean => getComponentDef(type)?.kind === "seq";
 
 /** Compile the editor graph into an engine netlist (the editor graph is only a view). */
 export function toCircuit(nodes: GateNode[], edges: Edge[]): Circuit {
@@ -20,7 +31,7 @@ export function toCircuit(nodes: GateNode[], edges: Edge[]): Circuit {
     components: nodes.map((n) => ({
       id: n.id,
       type: n.data.type,
-      ...(n.data.type === "INPUT" ? { params: { value: n.data.value ?? 0 } } : {}),
+      ...(hasValue(n.data.type) ? { params: { value: n.data.value ?? 0 } } : {}),
     })),
     wires: edges.map((e) => ({
       from: { comp: e.source, pin: e.sourceHandle ?? "y" },
@@ -40,16 +51,60 @@ function nextId(type: string, nodes: GateNode[]): string {
   return `${prefix}${i}`;
 }
 
+// ---- Waveform trace: one sample per change, keyed by signal name ----
+
+export type Sample = Record<string, Logic4>;
+const MAX_SAMPLES = 200;
+
+/** Group order so the waveform reads clock, inputs, state, outputs. */
+const signalRank = (type: string): number =>
+  type === "CLOCK" ? 0 : type === "INPUT" ? 1 : isSequential(type) ? 2 : type === "OUTPUT" ? 3 : 9;
+
+function sampleOf(nodes: GateNode[], sim: SimResult): Sample {
+  const out: Sample = {};
+  const ordered = [...nodes].sort(
+    (a, b) => signalRank(a.data.type) - signalRank(b.data.type) || a.id.localeCompare(b.id),
+  );
+  for (const n of ordered) {
+    const t = n.data.type;
+    if (hasValue(t)) out[n.id] = sim.values[`${n.id}.y`] ?? "X";
+    else if (isSequential(t)) out[`${n.id}.q`] = sim.values[`${n.id}.q`] ?? "X";
+    else if (t === "OUTPUT") out[n.id] = sim.values[`${n.id}.a`] ?? "X";
+  }
+  return out;
+}
+
+const sameSample = (a: Sample | undefined, b: Sample): boolean => {
+  if (!a) return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k, i) => k === kb[i] && a[k] === b[k]);
+};
+
+interface Snapshot {
+  nodes: GateNode[];
+  edges: Edge[];
+}
+
 interface State {
   nodes: GateNode[];
   edges: Edge[];
   sim: SimResult;
+  /** Stored state of flip-flops and latches. */
+  seq: SeqStates;
+  trace: Sample[];
   onNodesChange: (c: NodeChange<GateNode>[]) => void;
   onEdgesChange: (c: EdgeChange[]) => void;
   onConnect: (c: Connection) => void;
   isValidConnection: (c: Connection | Edge) => boolean;
   addNode: (type: string) => void;
+  /** Flip an INPUT or CLOCK between 0 and 1. */
   toggleInput: (id: string) => void;
+  /** Flip every CLOCK (one half-period). */
+  tickClock: () => void;
+  /** Return flip-flops/latches to power-up state and clear the waveform. */
+  resetSim: () => void;
+  clearTrace: () => void;
   load: (nodes: GateNode[], edges: Edge[]) => void;
   clear: () => void;
   past: Snapshot[];
@@ -58,11 +113,6 @@ interface State {
   checkpoint: () => void;
   undo: () => void;
   redo: () => void;
-}
-
-interface Snapshot {
-  nodes: GateNode[];
-  edges: Edge[];
 }
 
 const MAX_HISTORY = 100;
@@ -85,7 +135,7 @@ export function serialize(nodes: GateNode[], edges: Edge[]): SavedCircuit {
       type: n.data.type,
       x: Math.round(n.position.x),
       y: Math.round(n.position.y),
-      ...(n.data.type === "INPUT" ? { value: n.data.value ?? 0 } : {}),
+      ...(hasValue(n.data.type) ? { value: n.data.value ?? 0 } : {}),
     })),
     edges: edges.map((e) => ({
       source: e.source,
@@ -112,7 +162,7 @@ export function deserialize(json: unknown): Snapshot {
       id: n.id,
       type: "gate",
       position: { x: Number(n.x) || 0, y: Number(n.y) || 0 },
-      data: n.type === "INPUT" ? { type: n.type, value: n.value === 1 ? 1 : 0 } : { type: n.type },
+      data: hasValue(n.type) ? { type: n.type, value: n.value === 1 ? 1 : 0 } : { type: n.type },
     };
   });
   const edges: Edge[] = j.edges.map((e) => {
@@ -140,9 +190,8 @@ function restore(): Snapshot {
   return { nodes: [], edges: [] };
 }
 
-const run = (nodes: GateNode[], edges: Edge[]): SimResult => simulate(toCircuit(nodes, edges));
-
 const initial = restore();
+const initialStep = step(toCircuit(initial.nodes, initial.edges));
 
 export const useStore = create<State>((set, get) => {
   /** Record the current state so the next change can be undone. */
@@ -151,101 +200,133 @@ export const useStore = create<State>((set, get) => {
     set({ past: [...past, { nodes, edges }].slice(-MAX_HISTORY), future: [] });
   };
 
-  return {
-  nodes: initial.nodes,
-  edges: initial.edges,
-  sim: run(initial.nodes, initial.edges),
-  past: [],
-  future: [],
-
-  checkpoint: push,
-
-  onNodesChange: (changes) => {
-    const removed = new Set(changes.flatMap((c) => (c.type === "remove" ? [c.id] : [])));
-    if (removed.size) {
-      // Delete attached wires in the same step so undo restores everything at once.
-      push();
-      const nodes = applyNodeChanges(changes, get().nodes);
-      const edges = get().edges.filter((e) => !removed.has(e.source) && !removed.has(e.target));
-      set({ nodes, edges, sim: run(nodes, edges) });
-      return;
-    }
-    set({ nodes: applyNodeChanges(changes, get().nodes) });
-  },
-
-  onEdgesChange: (changes) => {
-    const existing = new Set(get().edges.map((e) => e.id));
-    if (changes.some((c) => c.type === "remove" && existing.has(c.id))) push();
-    const edges = applyEdgeChanges(changes, get().edges);
-    set({ edges, sim: run(get().nodes, edges) });
-  },
-
-  onConnect: (conn) => {
-    push();
-    const edges = addEdge({ ...conn, type: "default" }, get().edges);
-    set({ edges, sim: run(get().nodes, edges) });
-  },
-
-  // One driver per input pin, and no wiring a component to itself.
-  isValidConnection: (c) =>
-    c.source !== c.target &&
-    !get().edges.some((e) => e.target === c.target && e.targetHandle === c.targetHandle),
-
-  addNode: (type) => {
-    push();
-    const { nodes, edges } = get();
-    const n = nodes.length;
-    const node: GateNode = {
-      id: nextId(type, nodes),
-      type: "gate",
-      position: { x: 120 + (n % 5) * 40, y: 80 + (n % 7) * 50 },
-      data: type === "INPUT" ? { type, value: 0 } : { type },
+  /** Re-simulate after an edit, carrying flip-flop state forward (or from power-up if `fresh`). */
+  const settle = (nodes: GateNode[], edges: Edge[], fresh = false) => {
+    const { result, states } = step(toCircuit(nodes, edges), {}, fresh ? {} : get().seq);
+    const sample = sampleOf(nodes, result);
+    const trace = get().trace;
+    return {
+      nodes,
+      edges,
+      sim: result,
+      seq: states,
+      trace: sameSample(trace[trace.length - 1], sample) ? trace : [...trace, sample].slice(-MAX_SAMPLES),
     };
-    const next = [...nodes, node];
-    set({ nodes: next, sim: run(next, edges) });
-  },
+  };
 
-  toggleInput: (id) => {
-    const nodes = get().nodes.map((n) =>
-      n.id === id && n.data.type === "INPUT" ? { ...n, data: { ...n.data, value: n.data.value === 1 ? 0 : 1 } as GateData } : n,
-    );
-    set({ nodes, sim: run(nodes, get().edges) });
-  },
+  return {
+    nodes: initial.nodes,
+    edges: initial.edges,
+    sim: initialStep.result,
+    seq: initialStep.states,
+    trace: [sampleOf(initial.nodes, initialStep.result)],
+    past: [],
+    future: [],
 
-  load: (nodes, edges) => {
-    push();
-    set({ nodes, edges, sim: run(nodes, edges) });
-  },
-  clear: () => {
-    push();
-    set({ nodes: [], edges: [], sim: run([], []) });
-  },
+    checkpoint: push,
 
-  undo: () => {
-    const { past, future, nodes, edges } = get();
-    const prev = past[past.length - 1];
-    if (!prev) return;
-    set({
-      nodes: prev.nodes,
-      edges: prev.edges,
-      sim: run(prev.nodes, prev.edges),
-      past: past.slice(0, -1),
-      future: [...future, { nodes, edges }],
-    });
-  },
+    onNodesChange: (changes) => {
+      const removed = new Set(changes.flatMap((c) => (c.type === "remove" ? [c.id] : [])));
+      if (removed.size) {
+        // Delete attached wires in the same step so undo restores everything at once.
+        push();
+        const nodes = applyNodeChanges(changes, get().nodes);
+        const edges = get().edges.filter((e) => !removed.has(e.source) && !removed.has(e.target));
+        set(settle(nodes, edges));
+        return;
+      }
+      set({ nodes: applyNodeChanges(changes, get().nodes) });
+    },
 
-  redo: () => {
-    const { past, future, nodes, edges } = get();
-    const next = future[future.length - 1];
-    if (!next) return;
-    set({
-      nodes: next.nodes,
-      edges: next.edges,
-      sim: run(next.nodes, next.edges),
-      past: [...past, { nodes, edges }],
-      future: future.slice(0, -1),
-    });
-  },
+    onEdgesChange: (changes) => {
+      const existing = new Set(get().edges.map((e) => e.id));
+      if (changes.some((c) => c.type === "remove" && existing.has(c.id))) push();
+      set(settle(get().nodes, applyEdgeChanges(changes, get().edges)));
+    },
+
+    onConnect: (conn) => {
+      push();
+      set(settle(get().nodes, addEdge({ ...conn, type: "default" }, get().edges)));
+    },
+
+    // One driver per input pin, and no wiring a component to itself.
+    isValidConnection: (c) =>
+      c.source !== c.target &&
+      !get().edges.some((e) => e.target === c.target && e.targetHandle === c.targetHandle),
+
+    addNode: (type) => {
+      push();
+      const { nodes, edges } = get();
+      const n = nodes.length;
+      const node: GateNode = {
+        id: nextId(type, nodes),
+        type: "gate",
+        position: { x: 120 + (n % 5) * 40, y: 80 + (n % 7) * 50 },
+        data: hasValue(type) ? { type, value: 0 } : { type },
+      };
+      set(settle([...nodes, node], edges));
+    },
+
+    toggleInput: (id) => {
+      const nodes = get().nodes.map((n) =>
+        n.id === id && hasValue(n.data.type)
+          ? ({ ...n, data: { ...n.data, value: n.data.value === 1 ? 0 : 1 } } as GateNode)
+          : n,
+      );
+      set(settle(nodes, get().edges));
+    },
+
+    tickClock: () => {
+      const nodes = get().nodes.map((n) =>
+        n.data.type === "CLOCK"
+          ? ({ ...n, data: { ...n.data, value: n.data.value === 1 ? 0 : 1 } } as GateNode)
+          : n,
+      );
+      set(settle(nodes, get().edges));
+    },
+
+    resetSim: () => {
+      const { nodes, edges } = get();
+      set({ ...settle(nodes, edges, true), trace: [] });
+      const s = get();
+      set({ trace: [sampleOf(s.nodes, s.sim)] });
+    },
+
+    clearTrace: () => set({ trace: [sampleOf(get().nodes, get().sim)] }),
+
+    load: (nodes, edges) => {
+      push();
+      set({ ...settle(nodes, edges, true), trace: [] });
+      const s = get();
+      set({ trace: [sampleOf(s.nodes, s.sim)] });
+    },
+
+    clear: () => {
+      push();
+      set({ ...settle([], [], true), trace: [] });
+    },
+
+    undo: () => {
+      const { past, future, nodes, edges } = get();
+      const prev = past[past.length - 1];
+      if (!prev) return;
+      set({
+        ...settle(prev.nodes, prev.edges),
+        past: past.slice(0, -1),
+        future: [...future, { nodes, edges }],
+      });
+    },
+
+    redo: () => {
+      const { past, future, nodes, edges } = get();
+      const next = future[future.length - 1];
+      if (!next) return;
+      set({
+        ...settle(next.nodes, next.edges),
+        past: [...past, { nodes, edges }],
+        future: future.slice(0, -1),
+      });
+    },
   };
 });
 

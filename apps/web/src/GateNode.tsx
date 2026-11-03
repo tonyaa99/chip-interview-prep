@@ -1,7 +1,7 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { Fragment } from "react";
 import { getComponentDef, type Logic4 } from "@chip/engine";
-import { useStore, type GateNode as GateNodeType } from "./store";
+import { hasValue, useStore, type GateNode as GateNodeType } from "./store";
 
 export const valueColor = (v: Logic4 | undefined): string =>
   v === 1 ? "#22c55e" : v === 0 ? "#475569" : v === "Z" ? "#94a3b8" : "#f59e0b";
@@ -11,6 +11,8 @@ const label = (v: Logic4 | undefined) => (v === undefined ? "?" : String(v));
 /** Friendly pin names shown next to the handles (components not listed show no labels). */
 const PIN_LABELS: Record<string, Record<string, string>> = {
   MUX2: { s: "SEL", d0: "D0", d1: "D1", y: "Y" },
+  DFF: { d: "D", clk: "▷CLK", rst: "RST", q: "Q" },
+  DLATCH: { d: "D", en: "EN", q: "Q" },
 };
 
 export function GateNode({ id, data }: NodeProps<GateNodeType>) {
@@ -22,10 +24,11 @@ export function GateNode({ id, data }: NodeProps<GateNodeType>) {
   const outVal = def.outputs[0] ? sim.values[`${id}.${def.outputs[0]}`] : undefined;
   const inVal = sim.values[`${id}.a`];
   const rows = Math.max(def.inputs.length, def.outputs.length, 1);
-  const height = Math.max(28 + rows * 22, data.type === "MUX2" ? 84 : 0);
+  const height = Math.max(28 + rows * 22, data.type === "MUX2" || def.kind === "seq" ? 84 : 0);
   const pos = (i: number, n: number) => `${((i + 1) / (n + 1)) * 100}%`;
 
-  const isInput = data.type === "INPUT";
+  const isInput = hasValue(data.type); // INPUT switch or CLOCK
+  const isClock = data.type === "CLOCK";
   const isOutput = data.type === "OUTPUT";
   const pinLabels = PIN_LABELS[data.type] ?? {};
 
@@ -36,7 +39,9 @@ export function GateNode({ id, data }: NodeProps<GateNodeType>) {
 
   return (
     <div
-      className={`gate ${isInput ? "gate-input" : ""} ${isOutput ? "gate-output" : ""}`}
+      className={`gate ${isInput ? "gate-input" : ""} ${isClock ? "gate-clock" : ""} ${
+        def.kind === "seq" ? "gate-seq" : ""
+      } ${isOutput ? "gate-output" : ""}`}
       style={{ height, borderColor: isOutput ? valueColor(inVal) : undefined }}
     >
       {def.inputs.map((p, i) => (
@@ -57,7 +62,7 @@ export function GateNode({ id, data }: NodeProps<GateNodeType>) {
       ))}
 
       <div className="gate-body">
-        <div className="gate-type">{isInput || isOutput ? id : data.type}</div>
+        <div className="gate-type">{isOutput || data.type === "INPUT" ? id : isClock ? `⏱ ${id}` : data.type}</div>
         {isInput && (
           <button
             className="nodrag toggle"
@@ -73,6 +78,9 @@ export function GateNode({ id, data }: NodeProps<GateNodeType>) {
           </div>
         )}
         {!isInput && !isOutput && <div className="gate-id">{id}</div>}
+        {def.kind === "seq" && (
+          <div className="gate-note">stores {label(sim.values[`${id}.q`])}</div>
+        )}
         {muxNote && <div className="gate-note">{muxNote}</div>}
       </div>
 
