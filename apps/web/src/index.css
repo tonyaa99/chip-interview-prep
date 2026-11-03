@@ -217,7 +217,7 @@ h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: v
 .gate-critical .gate-svg { filter: drop-shadow(0 0 6px var(--crit)); }
 
 .gate-caption { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; pointer-events: none; line-height: 1.15; }
-.gate-id, .gate-note { padding: 0 3px; border-radius: 3px; background: color-mix(in srgb, var(--bg) 82%, transparent); }
+.gate-id, .gate-note { white-space: nowrap; padding: 0 3px; border-radius: 3px; background: color-mix(in srgb, var(--bg) 82%, transparent); }
 .gate-id { font-size: 10px; font-weight: 600; color: var(--text-muted); }
 .gate-note { font-size: 10px; color: var(--warn); }
 .delay-badge {
@@ -281,8 +281,8 @@ h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: v
 /* ==========================================================================
    Bottom panel: waveform, timing diagram, state diagram
    ========================================================================== */
-.bottom { position: relative; flex: none; border-top: 1px solid var(--border-subtle); background: var(--wave-bg); display: flex; flex-direction: column; min-height: 0; }
-.bottom.collapsed { height: auto; }
+.bottom-panel { position: relative; flex: none; border-top: 1px solid var(--border-subtle); background: var(--wave-bg); display: flex; flex-direction: column; min-height: 0; }
+.bottom-panel.collapsed { height: auto; }
 .bottom-tabs { display: flex; align-items: flex-end; gap: 4px; padding: 6px 10px 0; flex: none; }
 .bottom-content { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .bottom-content > * { flex: 1; min-height: 0; }

@@ -29,7 +29,7 @@ export function BottomPanel() {
   const shown = liveHeight ?? clampLive(height);
 
   return (
-    <div className={`bottom${collapsed ? " collapsed" : ""}`} style={collapsed ? undefined : { height: shown }}>
+    <div className={`bottom-panel${collapsed ? " collapsed" : ""}`} style={collapsed ? undefined : { height: shown }}>
       {!collapsed && (
         <div
           className="resizer"
