@@ -1,5 +1,13 @@
 import { useMemo, useState } from "react";
-import { DEFAULT_GATE_DELAY, getComponentDef, simulateTimed, type Hazard, type TimedResult } from "@chip/engine";
+import {
+  DEFAULT_GATE_DELAY,
+  clockStimulus,
+  getComponentDef,
+  simulateTimed,
+  type Hazard,
+  type Stimulus,
+  type TimedResult,
+} from "@chip/engine";
 import { valueColor } from "./GateNode";
 import { hasValue, toCircuit, useStore } from "./store";
 
@@ -100,22 +108,21 @@ export function TimingPanel() {
       )}
 
       {mode === "sandbox" && (
-        <>
-          <NumberField
-            label="Clock period"
-            value={period ?? undefined}
-            placeholder="none"
-            title="Optional. Shows slack = period − setup − arrival at each flip-flop and output."
-            onCommit={(v) => setPeriod(v ?? null)}
-          />
-          {period !== null && timing && (
-            <p className={timing.met ? "slack ok" : "slack bad"}>
-              {timing.met
-                ? `Timing met. Worst slack ${fmt(timing.worstSlack ?? 0)}`
-                : `Timing violated: ${failing.map((p) => `${p.endpoint} (${fmt(p.slack!)})`).join(", ")}`}
-            </p>
-          )}
-        </>
+        <NumberField
+          label="Clock period"
+          value={period ?? undefined}
+          placeholder="none"
+          title="Optional. Shows slack = period − setup − arrival at each flip-flop and output."
+          onCommit={(v) => setPeriod(v ?? null)}
+        />
+      )}
+      {mode === "challenge" && period !== null && <p className="muted">Clock period for this level: {period}</p>}
+      {period !== null && timing && (
+        <p className={timing.met ? "slack ok" : "slack bad"}>
+          {timing.met
+            ? `Timing met. Worst slack ${fmt(timing.worstSlack ?? 0)}`
+            : `Timing violated: ${failing.map((p) => `${p.endpoint} (slack ${fmt(p.slack!)})`).join(", ")}`}
+        </p>
       )}
     </section>
   );
@@ -128,8 +135,10 @@ const TICK_W = 46;
 const PAD = 7;
 
 interface Run {
+  /** The input that flipped, or "" for a clock-only run. */
   inputId: string;
   from: 0 | 1;
+  events: number;
   result: TimedResult;
 }
 
@@ -138,10 +147,16 @@ export function TimingDiagram() {
   const nodes = useStore((s) => s.nodes);
   const edges = useStore((s) => s.edges);
   const inputs = nodes.filter((n) => n.data.type === "INPUT");
+  const clocks = nodes.filter((n) => n.data.type === "CLOCK");
+  const hasClock = clocks.length > 0;
   const [chosen, setChosen] = useState("");
   const [run, setRun] = useState<Run | null>(null);
+  const [tChange, setTChange] = useState(1);
+  const [period, setPeriod] = useState(8);
+  const [cycles, setCycles] = useState(3);
 
-  const inputId = inputs.some((n) => n.id === chosen) ? chosen : (inputs[0]?.id ?? "");
+  const clockOnly = chosen === "__clock__" && hasClock;
+  const inputId = clockOnly ? "" : inputs.some((n) => n.id === chosen) ? chosen : (inputs[0]?.id ?? "");
   const current = inputs.find((n) => n.id === inputId);
   const from: 0 | 1 = current?.data.value === 1 ? 1 : 0;
 
@@ -149,9 +164,12 @@ export function TimingDiagram() {
     const circuit = toCircuit(nodes, edges);
     const initial: Record<string, 0 | 1> = {};
     for (const n of inputs) initial[n.id] = n.data.value === 1 ? 1 : 0;
-    // Change at t = 1 so the picture shows the settled "before" state first.
-    const result = simulateTimed(circuit, initial, [{ t: 1, id: inputId, value: (1 - from) as 0 | 1 }]);
-    setRun({ inputId, from, result });
+    for (const c of clocks) initial[c.id] = 0; // every clock starts low and rises first
+    const events: Stimulus[] = [];
+    if (inputId) events.push({ t: tChange, id: inputId, value: (1 - from) as 0 | 1 });
+    for (const c of clocks) events.push(...clockStimulus(c.id, period, cycles));
+    const result = simulateTimed(circuit, initial, events);
+    setRun({ inputId, from, events: events.length, result });
   };
 
   const names = useMemo(() => {
@@ -163,12 +181,12 @@ export function TimingDiagram() {
     return Object.keys(run.result.traces).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   }, [run, nodes]);
 
-  if (inputs.length === 0) {
+  if (inputs.length === 0 && !hasClock) {
     return <p className="muted" style={{ padding: "8px 12px" }}>Add an INPUT and some gates, then trace what happens when an input flips.</p>;
   }
 
   const r = run?.result;
-  const endT = r ? Math.max(r.end + 2, 6) : 6;
+  const endT = r ? Math.max(Math.ceil(r.end) + 2, 6) : 6;
   const x = (t: number) => t * TICK_W;
   const y = (row: number, v: string | number) => row * ROW_H + (v === 1 ? PAD : v === 0 ? ROW_H - PAD : ROW_H / 2);
 
@@ -176,14 +194,33 @@ export function TimingDiagram() {
     <div className="timing">
       <div className="timing-controls">
         <span>Flip</span>
-        <select value={inputId} onChange={(e) => setChosen(e.target.value)}>
+        <select value={clockOnly ? "__clock__" : inputId} onChange={(e) => setChosen(e.target.value)}>
           {inputs.map((n) => (
             <option key={n.id} value={n.id}>{n.id}</option>
           ))}
+          {hasClock && <option value="__clock__">(nothing: clock only)</option>}
         </select>
-        <span className="muted">from {from} to {1 - from}</span>
+        {inputId && (
+          <>
+            <span className="muted">from {from} to {1 - from} at t =</span>
+            <input className="mini" type="number" min={0} step={0.5} value={tChange}
+              onChange={(e) => setTChange(Math.max(0, Number(e.target.value) || 0))} />
+          </>
+        )}
+        {hasClock && (
+          <>
+            <span className="muted">clock period</span>
+            <input className="mini" type="number" min={1} step={0.5} value={period}
+              onChange={(e) => setPeriod(Math.max(1, Number(e.target.value) || 1))} />
+            <span className="muted">cycles</span>
+            <input className="mini" type="number" min={1} max={20} step={1} value={cycles}
+              onChange={(e) => setCycles(Math.min(20, Math.max(1, Math.round(Number(e.target.value)) || 1)))} />
+          </>
+        )}
         <button className="primary" onClick={trace}>Trace with delays</button>
-        <span className="muted small-inline">Other inputs keep their current switch values. Delays: see the Δ badges (edit in Timing).</span>
+        <span className="muted small-inline">
+          Other inputs keep their switch values; clocks start low. Use whole or half numbers. Delays: see the Δ badges.
+        </span>
       </div>
 
       {r && r.issues.length > 0 && <p className="timing-issue">{r.issues.join(" ")}</p>}
@@ -206,6 +243,19 @@ export function TimingDiagram() {
                   </g>
                 ))}
                 <g transform="translate(0 22)">
+                  {r.violations.map((v, i) => (
+                    <g key={`v${i}`}>
+                      <line x1={x(v.edgeTime)} x2={x(v.edgeTime)} y1={-4} y2={names.length * ROW_H} stroke="#ef4444" strokeDasharray="4 3" strokeWidth={1.5} />
+                      <rect
+                        x={x(v.kind === "setup" ? v.dChangeTime : v.edgeTime)}
+                        y={-4}
+                        width={Math.max(Math.abs(x(v.edgeTime) - x(v.dChangeTime)), 3)}
+                        height={names.length * ROW_H + 4}
+                        fill="#ef4444"
+                        opacity={0.12}
+                      />
+                    </g>
+                  ))}
                   {names.map((name, row) => {
                     const tr = r.traces[name]!;
                     const hz = [...r.hazards, ...r.internalGlitches].filter((h) => h.signal === name);
@@ -248,7 +298,19 @@ export function TimingDiagram() {
           </div>
 
           <div className="hazards">
-            {r.hazards.length === 0 ? (
+            {r.violations.length === 0 ? (
+              hasClock && <div className="ok">✓ No setup or hold violations.</div>
+            ) : (
+              r.violations.map((v, i) => (
+                <div key={i} className="bad">
+                  ✗ {v.flop}: {v.kind} violation at the clock edge t={v.edgeTime}. Data changed at t={v.dChangeTime},{" "}
+                  {v.margin} inside the {v.kind} window, so the output becomes unknown (X).
+                </div>
+              ))
+            )}
+            {run && run.events > 1 ? (
+              <div className="muted">Glitch detection runs for a single input change with no clock.</div>
+            ) : r.hazards.length === 0 ? (
               <span className="ok">✓ No glitches at the outputs for this change.</span>
             ) : (
               r.hazards.map((h) => <HazardLine key={h.signal} h={h} />)

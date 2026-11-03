@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrivalOf, delayOf, simulateTimed, staticTiming, type Circuit } from "../src";
+import { arrivalOf, clockStimulus, delayOf, simulateTimed, staticTiming, type Circuit } from "../src";
 
 /** Build a circuit from [id, type, params?] and "src>dst.pin" wires (src uses its first output pin). */
 function build(comps: [string, string, Record<string, number>?][], wires: string[]): Circuit {
@@ -124,9 +124,9 @@ describe("simulateTimed", () => {
     expect(fast.hazards[0]?.kind).toBe("static");
   });
 
-  it("reports sequential circuits and loops instead of simulating", () => {
-    const seq = build([["CLK", "CLOCK"], ["F", "DFF"]], ["CLK>F.clk"]);
-    expect(simulateTimed(seq, {}, []).issues[0]).toMatch(/combinational circuits only/);
+  it("reports unsupported latches and loops instead of simulating", () => {
+    const latch = build([["E", "INPUT"], ["L", "DLATCH"]], ["E>L.en"]);
+    expect(simulateTimed(latch, {}, []).issues[0]).toMatch(/not DLATCH/);
     const loop = build([["a", "NOT"], ["b", "NOT"]], ["a>b.a", "b>a.a"]);
     expect(simulateTimed(loop, {}, []).issues[0]).toMatch(/loop/i);
   });
@@ -134,5 +134,97 @@ describe("simulateTimed", () => {
   it("rejects stimulus on a non-input", () => {
     const c = build([["A", "INPUT"], ["n", "NOT"], ["Y", "OUTPUT"]], ["A>n.a", "n>Y.a"]);
     expect(simulateTimed(c, { A: 0 }, [{ t: 1, id: "n", value: 1 }]).issues[0]).toMatch(/not an INPUT/);
+  });
+});
+
+describe("simulateTimed with flip-flops", () => {
+  // IN -> F.d, clocked by CLK. Q (trace "F") starts at init 0 unless overridden.
+  const reg = (flop: Record<string, number> = { init: 0 }) =>
+    build(
+      [["IN", "INPUT"], ["CLK", "CLOCK"], ["F", "DFF", flop], ["Q", "OUTPUT"]],
+      ["IN>F.d", "CLK>F.clk", "F>Q.a"],
+    );
+  const run = (c: Circuit, events: { t: number; id: string; value: 0 | 1 }[]) =>
+    simulateTimed(c, { IN: 0, CLK: 0 }, events);
+
+  it("captures D at the rising edge and updates Q after clock-to-Q", () => {
+    const r = run(reg(), [{ t: 1, id: "IN", value: 1 }, { t: 5, id: "CLK", value: 1 }]);
+    expect(r.traces.F).toEqual([{ t: 0, value: 0 }, { t: 6, value: 1 }]); // edge 5 + clk->Q 1
+    expect(r.violations).toEqual([]);
+  });
+
+  it("ignores falling edges and data changes between edges", () => {
+    const r = run(reg(), [
+      { t: 1, id: "IN", value: 1 }, { t: 5, id: "CLK", value: 1 },
+      { t: 7, id: "IN", value: 0 }, { t: 8, id: "CLK", value: 0 },
+    ]);
+    expect(r.traces.F).toEqual([{ t: 0, value: 0 }, { t: 6, value: 1 }]); // still 1: no new rising edge
+  });
+
+  it("flags a setup violation and makes Q unknown", () => {
+    const r = run(reg(), [{ t: 4.5, id: "IN", value: 1 }, { t: 5, id: "CLK", value: 1 }]);
+    expect(r.violations).toEqual([{ kind: "setup", flop: "F", edgeTime: 5, dChangeTime: 4.5, margin: 0.5 }]);
+    expect(r.traces.F).toEqual([{ t: 0, value: 0 }, { t: 6, value: "X" }]);
+  });
+
+  it("D changing exactly `setup` before the edge is fine (zero slack)", () => {
+    const r = run(reg(), [{ t: 4, id: "IN", value: 1 }, { t: 5, id: "CLK", value: 1 }]);
+    expect(r.violations).toEqual([]);
+    expect(r.traces.F?.at(-1)).toEqual({ t: 6, value: 1 });
+  });
+
+  it("with zero setup, D changing at the edge instant is not captured (old value wins)", () => {
+    const r = run(reg({ init: 0, setup: 0 }), [{ t: 5, id: "IN", value: 1 }, { t: 5, id: "CLK", value: 1 }]);
+    expect(r.violations).toEqual([]);
+    expect(r.traces.F).toEqual([{ t: 0, value: 0 }]); // sampled the pre-edge 0
+  });
+
+  it("flags a hold violation when D changes too soon after the edge", () => {
+    const r = run(reg({ init: 0, hold: 2 }), [{ t: 5, id: "CLK", value: 1 }, { t: 6, id: "IN", value: 1 }]);
+    expect(r.violations).toEqual([{ kind: "hold", flop: "F", edgeTime: 5, dChangeTime: 6, margin: 1 }]);
+    expect(r.traces.F).toEqual([{ t: 0, value: 0 }, { t: 6, value: "X" }]);
+    // Far enough after the edge is fine.
+    const ok = run(reg({ init: 0, hold: 2 }), [{ t: 5, id: "CLK", value: 1 }, { t: 7, id: "IN", value: 1 }]);
+    expect(ok.violations).toEqual([]);
+  });
+
+  it("asynchronous reset forces Q to 0 without a clock", () => {
+    const c = build(
+      [["R", "INPUT"], ["CLK", "CLOCK"], ["F", "DFF", { init: 1 }], ["Q", "OUTPUT"]],
+      ["R>F.rst", "CLK>F.clk", "F>Q.a"],
+    );
+    const r = simulateTimed(c, { R: 0, CLK: 0 }, [{ t: 2, id: "R", value: 1 }]);
+    expect(r.traces.F).toEqual([{ t: 0, value: 1 }, { t: 3, value: 0 }]);
+  });
+
+  it("a toggle flop divides a free-running clock, with no violations when the period is long enough", () => {
+    const c = build(
+      [["CLK", "CLOCK"], ["F", "DFF", { init: 0 }], ["n", "NOT"], ["Q", "OUTPUT"]],
+      ["F>n.a", "n>F.d", "CLK>F.clk", "F>Q.a"],
+    );
+    const r = simulateTimed(c, { CLK: 0 }, clockStimulus("CLK", 10, 3));
+    expect(r.traces.F).toEqual([
+      { t: 0, value: 0 }, { t: 6, value: 1 }, { t: 16, value: 0 }, { t: 26, value: 1 },
+    ]);
+    expect(r.violations).toEqual([]);
+    expect(r.hazards).toEqual([]); // multi-event runs do not report glitches
+  });
+
+  it("the same toggle flop violates setup when the clock is faster than the loop delay", () => {
+    // Q->NOT->D takes 1 + 1 = 2 (clk->Q then inverter). A 2-unit period leaves no setup margin.
+    const c = build(
+      [["CLK", "CLOCK"], ["F", "DFF", { init: 0 }], ["n", "NOT"]],
+      ["F>n.a", "n>F.d", "CLK>F.clk"],
+    );
+    const r = simulateTimed(c, { CLK: 0 }, clockStimulus("CLK", 2, 4));
+    expect(r.violations.length).toBeGreaterThan(0);
+    expect(r.violations[0]!.kind).toBe("setup");
+  });
+
+  it("clockStimulus makes alternating edges starting with a rise", () => {
+    expect(clockStimulus("C", 4, 2)).toEqual([
+      { t: 2, id: "C", value: 1 }, { t: 4, id: "C", value: 0 },
+      { t: 6, id: "C", value: 1 }, { t: 8, id: "C", value: 0 },
+    ]);
   });
 });

@@ -452,4 +452,67 @@ export const explanations: Record<string, ExplanationSection[]> = {
         "• Late signals in real chips come from long wires, big fan-out, other pipeline stages, or slow macros like memories.",
     },
   ],
+
+  "fit-the-clock": [
+    {
+      title: "The clock-period budget",
+      body:
+        "Between two flip-flops, a signal has one clock period to get from the launching flop to the capturing flop:\n\n" +
+        "  T  >=  t_clk-to-Q  +  t_logic  +  t_setup\n\n" +
+        "Launch: at the clock edge F1's output becomes valid after clk-to-Q (1). Logic: the signal travels through the gates (t_logic). " +
+        "Capture: it must be stable t_setup (1) before the next edge. The shortest legal period is set by the slowest such path, so it limits the chip's clock frequency (f_max = 1 / T_min).",
+    },
+    {
+      title: "Why the starting circuit fails",
+      mono: true,
+      body:
+        "  As wired: F2.d = ((F1.q · B) · C) · D\n\n" +
+        "  F1.q valid at 0 + 1  = 1        (B, C, D are valid at 0)\n" +
+        "  g1 = max(1, 0) + 1   = 2\n" +
+        "  g2 = max(2, 0) + 1   = 3\n" +
+        "  g3 = max(3, 0) + 1   = 4        arrival at F2.d = 4\n\n" +
+        "  required = period - setup = 4 - 1 = 3\n" +
+        "  slack    = required - arrival = 3 - 4 = -1     <- violates setup by 1",
+    },
+    {
+      title: "The fix: put the late signal last",
+      mono: true,
+      body:
+        "  F2.d = ((B · C) · D) · F1.q\n\n" +
+        "  g1 = max(0, 0) + 1 = 1\n" +
+        "  g2 = max(1, 0) + 1 = 2\n" +
+        "  g3 = max(2, 1) + 1 = 3          arrival at F2.d = 3\n\n" +
+        "  slack = 3 - 3 = 0                timing met (just)\n\n" +
+        "F1.q is the latest-arriving signal (time 1, because of clock-to-Q), so it should pass through the fewest gates. " +
+        "(B·C)·(D·F1.q) also works: g1 = 1, g2 = max(0, 1) + 1 = 2, g3 = max(1, 2) + 1 = 3. This is the same arrival-time reasoning as 'The late signal', except that here the late signal comes from a flip-flop's clock-to-Q.",
+    },
+    {
+      title: "Why the function is unchanged",
+      body:
+        "AND is associative and commutative, so any grouping computes F1.q · B · C · D. The grader checks the next-state logic exactly: for every setting of the inputs and stored bits, the data into each flip-flop must match the original. " +
+        "(A plain output comparison would be meaningless here, because flip-flops start unknown.)",
+    },
+    {
+      title: "Try it in the timing diagram",
+      body:
+        "Open the Timing diagram tab, set a clock period, and run a clock. If data changes less than the setup time before a rising edge, the tool reports a setup violation and the flip-flop's output goes unknown (X): " +
+        "on real silicon the flop can go metastable and settle to either value, unpredictably.",
+    },
+    {
+      title: "Setup vs hold: a classic interview question",
+      body:
+        "• Setup violation: data arrives too LATE before the edge. Fix: make the path faster (restructure logic, fewer or faster gates, pipelining) or slow the clock (lower frequency).\n" +
+        "• Hold violation: data changes too SOON after the edge (the old value did not stay long enough). Fix: add delay to the short path (insert buffers). Slowing the clock does NOT help, because hold is about the same edge, not the period.\n" +
+        "• Because of that asymmetry, a hold failure on a finished chip is far worse than a setup failure: setup can be worked around by lowering the clock frequency; hold cannot.",
+    },
+    {
+      title: "Other ways to meet timing",
+      body:
+        "• Restructure the logic (this level).\n" +
+        "• Pipelining: split a long path with an extra register stage so each stage is shorter (costs a cycle of latency and some area).\n" +
+        "• Retiming: move registers across logic to balance stage delays.\n" +
+        "• Faster cells or higher drive strength, at the cost of area and power.\n" +
+        "• Lower the clock frequency, which is the fallback when nothing else is possible.",
+    },
+  ],
 };

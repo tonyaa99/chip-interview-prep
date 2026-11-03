@@ -111,6 +111,36 @@ describe("timing in the store", () => {
     expect(bad.nodes[0]!.data.arrival).toBeUndefined();
   });
 
+  it("a clocked challenge applies its period so slack is live, and clears it for the sandbox", () => {
+    useStore.getState().enterChallenge("fit-the-clock");
+    let s = useStore.getState();
+    expect(s.period).toBe(4);
+    expect(s.timing?.met).toBe(false);
+    expect(s.timing?.worstSlack).toBe(-1);
+    expect(s.timing?.critical?.path).toEqual(["F1", "g1", "g2", "g3", "F2"]);
+
+    // Rewire so F1 feeds the last gate: ((B·C)·D)·F1 meets the period.
+    const drop = (id: string) => useStore.getState().onEdgesChange([{ type: "remove", id }]);
+    const edgeId = (src: string, dst: string) => useStore.getState().edges.find((e) => e.source === src && e.target === dst)!.id;
+    drop(edgeId("F1", "g1"));
+    drop(edgeId("B", "g1"));
+    drop(edgeId("D", "g3"));
+    const c = (src: string, sh: string, dst: string, dh: string) =>
+      useStore.getState().onConnect({ source: src, sourceHandle: sh, target: dst, targetHandle: dh });
+    c("B", "y", "g1", "a");
+    c("C", "y", "g1", "b");
+    // g2 already has g1 on "a" and C on "b": swap C for D there
+    drop(edgeId("C", "g2"));
+    c("D", "y", "g2", "b");
+    c("F1", "q", "g3", "b");
+    s = useStore.getState();
+    expect(s.timing?.met).toBe(true);
+    expect(s.timing?.critical?.arrival).toBe(3);
+
+    useStore.getState().enterSandbox();
+    expect(useStore.getState().period).toBeNull();
+  });
+
   it("a challenge loads its input arrival times and shows the real critical path", () => {
     useStore.getState().enterChallenge("late-arrival");
     const s = useStore.getState();

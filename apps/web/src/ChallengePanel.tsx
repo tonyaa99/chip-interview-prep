@@ -147,6 +147,12 @@ export function ChallengePanel() {
             arrival times)
           </li>
         )}
+        {ch.period !== undefined && (
+          <li>
+            Meet clock period {ch.period}: data must reach each flip-flop by period − setup (setup 1, clock-to-Q 1).
+            The Timing panel shows the slack.
+          </li>
+        )}
         {ch.glitchFree && (
           <li>
             Outputs must not glitch when any single input changes. Use the Timing diagram tab to trace a change.

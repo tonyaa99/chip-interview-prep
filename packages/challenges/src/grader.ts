@@ -1,5 +1,6 @@
 import {
   equivalent,
+  equivalentNextState,
   metrics,
   simulate,
   simulateTimed,
@@ -44,8 +45,11 @@ const ids = (c: Circuit, type: string): string[] =>
 function checkFunction(ch: Challenge, circuit: Circuit): Check {
   const label = "Behaves correctly";
   const goal = ch.goal;
-  if (goal.kind === "equivalent") {
-    const r = equivalent(circuit, goal.reference);
+  if (goal.kind === "equivalent" || goal.kind === "equivalentNextState") {
+    const r =
+      goal.kind === "equivalent"
+        ? equivalent(circuit, goal.reference)
+        : equivalentNextState(circuit, goal.reference);
     if (r.equal) return { id: "function", label, ok: true };
     if (r.reason) return { id: "function", label, ok: false, detail: r.reason };
     const m = r.mismatch!;
@@ -135,8 +139,12 @@ export function grade(ch: Challenge, circuit: Circuit): GradeResult {
     ...(loops.length ? { detail: `Loop involves ${loops.join(", ")}` } : {}),
   });
 
+  // Parts the level itself supplies (same id and type, e.g. its flip-flops) are always allowed.
+  const supplied = new Map(ch.start.nodes.map((n) => [n.id, n.type]));
   const disallowed = [...new Set(
-    circuit.components.filter((c) => !IO.has(c.type) && !ch.allowedTypes.includes(c.type)).map((c) => c.type),
+    circuit.components
+      .filter((c) => !IO.has(c.type) && !ch.allowedTypes.includes(c.type) && supplied.get(c.id) !== c.type)
+      .map((c) => c.type),
   )];
   checks.push({
     id: "allowed",
@@ -169,8 +177,28 @@ export function grade(ch: Challenge, circuit: Circuit): GradeResult {
     });
   }
 
-  if (ch.maxDelay !== undefined || ch.glitchFree) {
+  if (ch.maxDelay !== undefined || ch.glitchFree || ch.period !== undefined) {
     const timed = canonicalTiming(ch, circuit);
+
+    if (ch.period !== undefined) {
+      const label = `Meets timing at clock period ${ch.period}`;
+      const report = errors.length ? null : staticTiming(timed, { period: ch.period });
+      if (errors.length) checks.push({ id: "period", label, ok: false, detail: "Fix the wiring errors first" });
+      else if (!report) checks.push({ id: "period", label, ok: false, detail: "Timing is undefined (combinational loop)" });
+      else {
+        const bad = report.paths.filter((p) => p.slack !== undefined && p.slack < 0).sort((a, b) => a.slack! - b.slack!)[0];
+        checks.push({
+          id: "period",
+          label,
+          ok: !bad,
+          ...(bad
+            ? {
+                detail: `${bad.endpoint} arrives at ${bad.arrival} but must be there by ${bad.required} (slack ${bad.slack}): ${bad.path.join(" → ")}`,
+              }
+            : {}),
+        });
+      }
+    }
 
     if (ch.maxDelay !== undefined) {
       const label = `Slowest path at most ${ch.maxDelay} time units`;

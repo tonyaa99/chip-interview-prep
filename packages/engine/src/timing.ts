@@ -29,6 +29,10 @@ export const arrivalOf = (comp: Component): number => num(comp.params?.arrival) 
 
 export const setupOf = (comp: Component): number => num(comp.params?.setup) ?? DEFAULT_SETUP;
 
+/** Default flip-flop hold time. */
+export const DEFAULT_HOLD = 0;
+export const holdOf = (comp: Component): number => num(comp.params?.hold) ?? DEFAULT_HOLD;
+
 // ---------------------------------------------------------------------------
 // Static timing analysis
 // ---------------------------------------------------------------------------
@@ -163,11 +167,37 @@ export function staticTiming(circuit: Circuit, opts: { period?: number } = {}): 
 // Timed (event-driven) simulation
 // ---------------------------------------------------------------------------
 
-/** Change an INPUT to `value` at time `t`. */
+/** Change an INPUT or CLOCK to `value` at time `t`. */
 export interface Stimulus {
   t: number;
   id: string;
   value: 0 | 1;
+}
+
+/**
+ * Toggle events for a clock that starts low: `cycles` rising edges, the first at `firstRise`
+ * (default half a period in), each pulse high for half a period. Use binary-friendly numbers
+ * (integers or halves) so equal times compare equal.
+ */
+export function clockStimulus(id: string, period: number, cycles: number, firstRise = period / 2): Stimulus[] {
+  const out: Stimulus[] = [];
+  for (let k = 0; k < cycles; k++) {
+    out.push({ t: firstRise + k * period, id, value: 1 });
+    out.push({ t: firstRise + k * period + period / 2, id, value: 0 });
+  }
+  return out;
+}
+
+/** A flip-flop captured data while it was changing: its output becomes X. */
+export interface TimingViolation {
+  kind: "setup" | "hold";
+  flop: string;
+  /** Time of the clock edge involved. */
+  edgeTime: number;
+  /** Time the data input changed. */
+  dChangeTime: number;
+  /** How far inside the forbidden window the change landed (always > 0). */
+  margin: number;
 }
 
 export interface TimedChange {
@@ -199,6 +229,12 @@ export interface TimedResult {
   hazards: Hazard[];
   /** Glitches on internal nets. They may be masked before reaching an output. */
   internalGlitches: Hazard[];
+  /**
+   * Setup/hold violations at flip-flops. A violating capture makes Q unknown (X).
+   * Hazard lists are only filled for runs with exactly one stimulus event, because
+   * with several events (e.g. a running clock) outputs legitimately change many times.
+   */
+  violations: TimingViolation[];
   /** Time of the last value change. */
   end: number;
   /** Problems that stopped or limited the simulation. Empty when it ran fine. */
@@ -233,9 +269,13 @@ export function detectHazards(traces: Record<string, TimedChange[]>, ignore: Set
 /**
  * Event-driven simulation with per-component propagation delay and inertial filtering:
  * a pulse shorter than a gate's delay is swallowed, one at least as long passes through.
- * Wires are instantaneous. `initial` sets the INPUT values at t = 0 (the circuit is first
- * settled with zero delay); `stimulus` then changes inputs over time.
- * Combinational circuits only: flip-flops and combinational loops are reported in `issues`.
+ * Wires are instantaneous. `initial` sets the INPUT/CLOCK values at t = 0 (the circuit is first
+ * settled with zero delay); `stimulus` then changes them over time.
+ *
+ * D flip-flops are supported: on a rising clock edge Q takes the value D had just before the
+ * edge, after the clock-to-Q delay. If D changed less than `setup` before the edge (or less
+ * than `hold` after it) the capture is a violation and Q becomes X. Async reset forces Q to 0.
+ * Latches and combinational loops are reported in `issues` instead of being simulated.
  */
 export function simulateTimed(
   circuit: Circuit,
@@ -243,11 +283,19 @@ export function simulateTimed(
   stimulus: Stimulus[],
   opts: { maxTime?: number } = {},
 ): TimedResult {
-  const empty = (issues: string[]): TimedResult => ({ traces: {}, hazards: [], internalGlitches: [], end: 0, issues });
+  const empty = (issues: string[]): TimedResult => ({
+    traces: {},
+    hazards: [],
+    internalGlitches: [],
+    violations: [],
+    end: 0,
+    issues,
+  });
   const maxTime = opts.maxTime ?? 1000;
 
-  if (circuit.components.some((c) => getComponentDef(c.type)?.kind === "seq")) {
-    return empty(["Timed simulation supports combinational circuits only (remove flip-flops and latches)."]);
+  const unsupported = circuit.components.find((c) => getComponentDef(c.type)?.kind === "seq" && c.type !== "DFF");
+  if (unsupported) {
+    return empty([`Timed simulation supports D flip-flops but not ${unsupported.type} (${unsupported.id}).`]);
   }
   const base = simulate(circuit, initial);
   const err = base.issues.find((i) => i.level === "error");
@@ -285,16 +333,26 @@ export function simulateTimed(
   const pending = new Map<string, { t: number; value: Logic4 }>();
   let end = 0;
   const issues: string[] = [];
+  const violations: TimingViolation[] = [];
+  const lastChange: Record<string, number> = {}; // net key -> time of its latest change
+  const lastEdge = new Map<string, number>(); // flop id -> time of its latest rising clock edge
 
   const evalComp = (c: Component): PinValues => {
     const def = getComponentDef(c.type)!;
-    if (def.kind === "seq") return {}; // rejected up front; narrows the type
+    if (def.kind === "seq") return {}; // flops are handled separately
     const ins: PinValues = {};
     for (const p of def.inputs) {
       const src = source.get(`${c.id}.${p}`);
       ins[p] = src === undefined ? (def.defaults?.[p] ?? "Z") : (cur[src] ?? "X");
     }
     return def.evaluate(ins as PinValues, { ...(c.params ?? {}) } as Record<string, number | string>) as PinValues;
+  };
+
+  /** Schedule a flop's Q. A value equal to the current one cancels any pending change. */
+  const driveQ = (flop: Component, value: Logic4, t: number) => {
+    const key = `${flop.id}.q`;
+    if (value === cur[key]) pending.delete(key);
+    else pending.set(key, { t, value });
   };
 
   for (let guard = 0; ; guard++) {
@@ -321,17 +379,20 @@ export function simulateTimed(
     }
     while (si < stim.length && stim[si]!.t === tNext) {
       const s = stim[si++]!;
-      if (byId.get(s.id)?.type !== "INPUT") {
-        issues.push(`Stimulus targets "${s.id}", which is not an INPUT.`);
+      if (!SOURCE_TYPES.has(byId.get(s.id)?.type ?? "")) {
+        issues.push(`Stimulus targets "${s.id}", which is not an INPUT or CLOCK.`);
         continue;
       }
       batch.push([`${s.id}.y`, s.value]);
     }
 
     const dirty = new Set<string>();
+    const before: Record<string, Logic4> = {}; // value of each changed net just before this instant
     for (const [key, value] of batch) {
       if (cur[key] === value) continue;
+      before[key] = cur[key]!;
       cur[key] = value;
+      lastChange[key] = tNext;
       traces[names.get(key)!]!.push({ t: tNext, value });
       end = tNext;
       for (const id of fanout.get(key) ?? []) dirty.add(id);
@@ -340,6 +401,48 @@ export function simulateTimed(
     for (const id of [...dirty].sort()) {
       const comp = byId.get(id)!;
       const def = getComponentDef(comp.type)!;
+
+      if (def.kind === "seq") {
+        const clkKey = source.get(`${id}.clk`);
+        const dKey = source.get(`${id}.d`);
+        const rstKey = source.get(`${id}.rst`);
+        const clkRose = clkKey !== undefined && before[clkKey] === 0 && cur[clkKey] === 1;
+        const rst = rstKey === undefined ? (def.defaults?.rst ?? 0) : cur[rstKey];
+        const clkToQ = delayOf(comp);
+
+        if (rst === 1) {
+          driveQ(comp, 0, tNext + clkToQ); // asynchronous reset wins
+        } else if (clkRose) {
+          lastEdge.set(id, tNext);
+          // Setup: D must have been stable for `setup` before the edge (a change at the edge itself counts).
+          const dChanged = dKey === undefined ? undefined : lastChange[dKey];
+          const setup = setupOf(comp);
+          if (dChanged !== undefined && dChanged <= tNext && tNext - dChanged < setup) {
+            violations.push({
+              kind: "setup",
+              flop: id,
+              edgeTime: tNext,
+              dChangeTime: dChanged,
+              margin: setup - (tNext - dChanged),
+            });
+            driveQ(comp, "X", tNext + clkToQ);
+          } else {
+            // Sample what D was just before this instant, so a D that changes right now is not captured.
+            const sampled = dKey === undefined ? "X" : dKey in before ? before[dKey]! : cur[dKey]!;
+            driveQ(comp, sampled === "Z" ? "X" : sampled, tNext + clkToQ);
+          }
+        }
+
+        // Hold: D must stay put for `hold` after the edge.
+        const edge = lastEdge.get(id);
+        const hold = holdOf(comp);
+        if (dKey !== undefined && dKey in before && edge !== undefined && tNext > edge && tNext - edge < hold) {
+          violations.push({ kind: "hold", flop: id, edgeTime: edge, dChangeTime: tNext, margin: hold - (tNext - edge) });
+          driveQ(comp, "X", Math.max(tNext, edge + clkToQ));
+        }
+        continue;
+      }
+
       const outs = evalComp(comp);
       for (const p of def.outputs) {
         const key = `${id}.${p}`;
@@ -367,11 +470,13 @@ export function simulateTimed(
     if (src) mirrored.add(names.get(src)!);
   }
 
-  const found = detectHazards(traces, drivenInputs);
+  // Glitch detection assumes one input transition; with several events outputs legitimately move.
+  const found = stimulus.length === 1 ? detectHazards(traces, drivenInputs) : [];
   return {
     traces,
     hazards: found.filter((h) => outputIds.has(h.signal)),
     internalGlitches: found.filter((h) => !outputIds.has(h.signal) && !mirrored.has(h.signal)),
+    violations,
     end,
     issues,
   };

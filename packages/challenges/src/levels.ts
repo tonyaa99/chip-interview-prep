@@ -347,6 +347,45 @@ const lateArrival: Challenge = (() => {
   };
 })();
 
+const fitClock: Challenge = (() => {
+  const wires = [
+    "A>F1.d", "CLK>F1.clk", "CLK>F2.clk",
+    "F1>g1.a", "B>g1.b", "g1>g2.a", "C>g2.b", "g2>g3.a", "D>g3.b", "g3>F2.d",
+    "F2>Y.a",
+  ];
+  const parts: [string, string][] = [
+    ["A", "INPUT"], ["B", "INPUT"], ["C", "INPUT"], ["D", "INPUT"], ["CLK", "CLOCK"],
+    ["F1", "DFF"], ["F2", "DFF"], ["g1", "AND"], ["g2", "AND"], ["g3", "AND"], ["Y", "OUTPUT"],
+  ];
+  const chain = build(parts, wires);
+  return {
+    id: "fit-the-clock",
+    title: "Fit the clock period",
+    kind: "optimize",
+    roles: ["physical", "post-silicon", "logic-design"],
+    difficulty: 3,
+    prompt:
+      "F2 captures F1·B·C·D on every clock edge. The clock period is 4 time units. Each AND takes 1, a flip-flop takes 1 from clock edge to output (clock-to-Q) " +
+      "and needs its input stable 1 before the next edge (setup). As wired, the data arrives too late for F2 and the chip would fail timing. " +
+      "Rearrange the three ANDs, without changing what F2 captures, so every path meets the period. " +
+      "Read the slack on the Timing panel: slack = required time - arrival time.",
+    start: startFrom(chain, {
+      A: [40, 40], B: [40, 150], C: [40, 260], D: [40, 370], CLK: [40, 480],
+      F1: [220, 20], g1: [380, 110], g2: [500, 200], g3: [620, 290], F2: [780, 230], Y: [940, 250],
+    }),
+    goal: { kind: "equivalentNextState", reference: chain },
+    allowedTypes: ["AND"],
+    maxGates: 3,
+    period: 4,
+    par: 3,
+    hints: [
+      "Find the failing endpoint in the Timing panel: the path from F1 through all three gates.",
+      "Data must reach F2 by period - setup = 4 - 1 = 3. F1's output is only valid at time 1, so it can pass through at most 2 gates.",
+      "F1's output is valid at time 1, later than B, C and D (valid at 0). Which signal should go through the fewest gates?",
+    ],
+  };
+})();
+
 export const challenges: Challenge[] = [
   xorFromNand,
   absorption,
@@ -358,6 +397,7 @@ export const challenges: Challenge[] = [
   balanceTree,
   staticHazard,
   lateArrival,
+  fitClock,
 ].map((c) => ({ ...c, explanation: explanations[c.id] ?? [] }));
 
 export const getChallenge = (id: string): Challenge | undefined => challenges.find((c) => c.id === id);

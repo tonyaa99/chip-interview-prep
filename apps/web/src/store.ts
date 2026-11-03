@@ -307,6 +307,7 @@ export const useStore = create<State>((set, get) => {
 
     enterSandbox: () => {
       const snap = restoreFrom(STORAGE_KEY) ?? { nodes: [], edges: [] };
+      set({ period: null });
       set({ mode: "sandbox", challengeId: null, past: [], future: [], ...settle(snap.nodes, snap.edges, true) });
       set({ trace: [sampleOf(get().nodes, get().sim)] });
     },
@@ -315,6 +316,7 @@ export const useStore = create<State>((set, get) => {
       const ch = getChallenge(id);
       if (!ch) return;
       const snap = restoreFrom(storageKey("challenge", id)) ?? deserialize(ch.start);
+      set({ period: ch.period ?? null }); // so the Timing panel shows the level's real slack
       set({ mode: "challenge", challengeId: id, past: [], future: [], ...settle(snap.nodes, snap.edges, true) });
       set({ trace: [sampleOf(get().nodes, get().sim)] });
     },

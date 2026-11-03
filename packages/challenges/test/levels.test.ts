@@ -105,7 +105,24 @@ const solutions: Record<string, () => Circuit> = {
     if (g.kind !== "equivalent") throw new Error("expected equivalent goal");
     return g.reference; // ((A·B)·C)·D: the late input D enters at the last gate
   },
+  "fit-the-clock": () => fitClockWith("B", "C", "D", "F1"),
 };
+
+/** Rebuild the fit-the-clock datapath as ((x·y)·z)·w, keeping its flops, inputs and clock. */
+function fitClockWith(x: string, y: string, z: string, w: string): Circuit {
+  const base = toCircuit(getChallenge("fit-the-clock")!.start);
+  const pin = (id: string) => (id === "F1" ? "q" : "y");
+  return {
+    components: base.components,
+    wires: [
+      W("A", "y", "F1", "d"), W("CLK", "y", "F1", "clk"), W("CLK", "y", "F2", "clk"),
+      W(x, pin(x), "g1", "a"), W(y, pin(y), "g1", "b"),
+      W("g1", "y", "g2", "a"), W(z, pin(z), "g2", "b"),
+      W("g2", "y", "g3", "a"), W(w, pin(w), "g3", "b"),
+      W("g3", "y", "F2", "d"), W("F2", "q", "Y", "a"),
+    ],
+  };
+}
 
 describe("seed levels", () => {
   it("has a unique id and a solution for every level", () => {
@@ -279,6 +296,52 @@ describe("timing levels", () => {
     const d = grade(late, fakeArrival).checks.find((k) => k.id === "delay")!;
     expect(d.ok).toBe(false);
     expect(d.detail).toContain("slowest path is 7");
+  });
+});
+
+describe("fit-the-clock (flip-flop timing level)", () => {
+  const ch = () => getChallenge("fit-the-clock")!;
+  const check = (r: ReturnType<typeof grade>, id: string) => r.checks.find((k) => k.id === id)!;
+
+  it("the start has the right function but misses the period by one unit, and says where", () => {
+    const r = grade(ch(), toCircuit(ch().start));
+    expect(check(r, "function").ok).toBe(true);
+    expect(check(r, "period").ok).toBe(false);
+    expect(check(r, "period").detail).toBe(
+      "F2.d arrives at 4 but must be there by 3 (slack -1): F1 → g1 → g2 → g3 → F2",
+    );
+    expect(r.passed).toBe(false);
+  });
+
+  it("any arrangement that keeps the late F1 output off the first gates meets timing", () => {
+    expect(grade(ch(), fitClockWith("B", "C", "D", "F1")).passed).toBe(true); // ((B·C)·D)·F1
+    expect(grade(ch(), fitClockWith("B", "C", "F1", "D")).passed).toBe(true); // F1 at the 3rd gate input: arrival 3
+    expect(grade(ch(), fitClockWith("F1", "B", "C", "D")).passed).toBe(false); // the original order
+    expect(grade(ch(), fitClockWith("B", "F1", "C", "D")).passed).toBe(false); // F1 still through all three gates
+  });
+
+  it("rejects a changed function (checked on the next-state logic, not power-up values)", () => {
+    const c = fitClockWith("B", "C", "D", "F1");
+    const wrong: Circuit = { ...c, components: c.components.map((x) => (x.id === "g2" ? { ...x, type: "OR" } : x)) };
+    const r = grade(ch(), wrong);
+    expect(check(r, "function").ok).toBe(false);
+    expect(check(r, "function").detail).toContain("F2.d");
+    expect(check(r, "allowed").ok).toBe(false); // OR is not an allowed part either
+  });
+
+  it("does not let the player add a flip-flop, but keeps the ones the level supplies", () => {
+    const base = fitClockWith("B", "C", "D", "F1");
+    expect(check(grade(ch(), base), "allowed").ok).toBe(true); // F1/F2 are supplied by the level
+    const extra: Circuit = { ...base, components: [...base.components, { id: "F3", type: "DFF" }] };
+    const r = grade(ch(), extra);
+    expect(check(r, "allowed").ok).toBe(false);
+    expect(check(r, "function").detail).toBe("Unexpected DFF F3");
+  });
+
+  it("editing gate delays to zero cannot fake timing", () => {
+    const c = toCircuit(ch().start);
+    const zeroed: Circuit = { ...c, components: c.components.map((x) => ({ ...x, params: { delay: 0 } })) };
+    expect(check(grade(ch(), zeroed), "period").ok).toBe(false);
   });
 });
 

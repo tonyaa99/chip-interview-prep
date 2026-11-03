@@ -27,7 +27,12 @@ export type Goal =
   /** Output(s) must match this table for every listed input row (rows should cover all inputs). */
   | { kind: "truthTable"; rows: { in: Record<string, 0 | 1>; out: Record<string, 0 | 1> }[] }
   /** Must be functionally identical to a reference circuit (same INPUT/OUTPUT ids). */
-  | { kind: "equivalent"; reference: Circuit };
+  | { kind: "equivalent"; reference: Circuit }
+  /**
+   * Like "equivalent" but for circuits with flip-flops: the next-state logic and outputs must match
+   * for every input and stored-bit combination. The flip-flops in the reference are part of the interface.
+   */
+  | { kind: "equivalentNextState"; reference: Circuit };
 
 /** One block of a worked explanation. `mono` renders in a monospace font (tables, K-maps, diagrams). */
 export interface ExplanationSection {
@@ -49,6 +54,11 @@ export interface Challenge {
   allowedTypes: string[];
   maxGates?: number;
   maxDepth?: number;
+  /**
+   * Clock period the circuit must meet: every path into a flip-flop must arrive at least `setup`
+   * before the period ends (static timing, using clock-to-Q and setup defaults).
+   */
+  period?: number;
   /** Longest input-to-output delay allowed (static timing, using the start circuit's input arrival times). */
   maxDelay?: number;
   /**
