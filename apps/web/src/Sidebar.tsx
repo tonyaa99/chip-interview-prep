@@ -1,7 +1,9 @@
 import { useReactFlow } from "@xyflow/react";
-import { challenges, getChallenge } from "@chip/challenges";
+import { challenges } from "@chip/challenges";
 import { ChallengePanel, LevelList } from "./ChallengePanel";
 import { GateShape } from "./GateShape";
+import { InterviewList, InterviewProgress } from "./InterviewList";
+import { useInterviews } from "./interviewStore";
 import { ClockControls, IssuesList, TruthTable, useIssueCounts } from "./Panels";
 import { DESCRIPTIONS, PALETTE, PART_MIME } from "./parts";
 import { Section } from "./Section";
@@ -23,16 +25,16 @@ function useCenterPlacement() {
 }
 
 function Palette() {
-  const mode = useStore((s) => s.mode);
-  const challengeId = useStore((s) => s.challengeId);
+  const allowedTypes = useStore((s) => s.allowedTypes);
   const count = useStore((s) => s.nodes.length);
   const addNode = useStore((s) => s.addNode);
   const place = useCenterPlacement();
-  const challenge = mode === "challenge" && challengeId ? getChallenge(challengeId) : undefined;
-  const groups = challenge ? [{ title: "Parts", types: challenge.allowedTypes }] : PALETTE;
+  // A challenge level or an interview step can limit the parts; otherwise everything is offered.
+  const groups = allowedTypes ? [{ title: "Parts", types: allowedTypes }] : PALETTE;
 
   return (
     <>
+      {allowedTypes && allowedTypes.length === 0 && <p className="muted">No new parts are needed for this step.</p>}
       {groups.map((g) => (
         <div key={g.title} className="palette-group">
           {groups.length > 1 && <h3 className="palette-title">{g.title}</h3>}
@@ -60,16 +62,21 @@ function Palette() {
   );
 }
 
-/** Left column: mode tabs, challenge list, parts palette and the analysis panels. */
+/** Left column: mode tabs, then whatever the current section needs (levels, interview list, parts, panels). */
 export function Sidebar() {
   const mode = useStore((s) => s.mode);
   const challengeId = useStore((s) => s.challengeId);
   const enterSandbox = useStore((s) => s.enterSandbox);
   const enterChallenge = useStore((s) => s.enterChallenge);
+  const enterInterviewTab = useInterviews((s) => s.enterTab);
+  const interviewActive = useInterviews((s) => s.activeId !== null);
   const collapsed = useUi((s) => s.sidebarCollapsed);
   const setHelpOpen = useUi((s) => s.setHelpOpen);
   const { errors, warnings } = useIssueCounts();
   const challenge = mode === "challenge";
+  const interview = mode === "interview";
+  // The interview picker has no whiteboard, so the building tools only appear once an interview is open.
+  const showTools = !interview || interviewActive;
 
   const issueBadge =
     errors + warnings === 0 ? (
@@ -86,7 +93,7 @@ export function Sidebar() {
         <h1>Logic Lab</h1>
       </div>
       <div className="tabs" role="tablist">
-        <button role="tab" aria-selected={!challenge} className={!challenge ? "on" : ""} onClick={enterSandbox}>
+        <button role="tab" aria-selected={mode === "sandbox"} className={mode === "sandbox" ? "on" : ""} onClick={enterSandbox}>
           Sandbox
         </button>
         <button
@@ -97,34 +104,50 @@ export function Sidebar() {
         >
           Challenges
         </button>
+        <button
+          role="tab"
+          aria-selected={interview}
+          className={interview ? "on" : ""}
+          onClick={enterInterviewTab}
+          title="Interview questions (beta): a mock interview that goes deeper as you answer"
+        >
+          Interview
+          <span className="beta-badge tab-badge" aria-label="beta">Beta</span>
+        </button>
       </div>
 
       {challenge && <LevelList />}
       {challenge && <ChallengePanel />}
+      {interview && !interviewActive && <InterviewList />}
+      {interview && interviewActive && <InterviewProgress />}
 
-      <Section id="parts" title="Parts">
-        <Palette />
-      </Section>
-      {!challenge && (
-        <Section id="clock" title="Clock">
-          <ClockControls />
-        </Section>
+      {showTools && (
+        <>
+          <Section id="parts" title="Parts">
+            <Palette />
+          </Section>
+          {mode !== "challenge" && (
+            <Section id="clock" title="Clock">
+              <ClockControls />
+            </Section>
+          )}
+          <Section id="timing" title="Timing">
+            <TimingPanel />
+          </Section>
+          <Section id="truth" title="Truth table" defaultOpen={false}>
+            <TruthTable />
+          </Section>
+          <Section id="issues" title="Issues" badge={issueBadge}>
+            <IssuesList />
+          </Section>
+          <p className="muted small">
+            Wire parts by dragging from an output dot to an input dot.{" "}
+            <button className="link" onClick={() => setHelpOpen(true)}>
+              Keyboard shortcuts
+            </button>
+          </p>
+        </>
       )}
-      <Section id="timing" title="Timing">
-        <TimingPanel />
-      </Section>
-      <Section id="truth" title="Truth table" defaultOpen={false}>
-        <TruthTable />
-      </Section>
-      <Section id="issues" title="Issues" badge={issueBadge}>
-        <IssuesList />
-      </Section>
-      <p className="muted small">
-        Wire parts by dragging from an output dot to an input dot.{" "}
-        <button className="link" onClick={() => setHelpOpen(true)}>
-          Keyboard shortcuts
-        </button>
-      </p>
     </aside>
   );
 }

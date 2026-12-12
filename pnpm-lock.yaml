@@ -23,6 +23,9 @@ importers:
       '@chip/engine':
         specifier: workspace:*
         version: link:../../packages/engine
+      '@chip/interviews':
+        specifier: workspace:*
+        version: link:../../packages/interviews
       '@xyflow/react':
         specifier: ^12.3.0
         version: 12.12.0(@types/react-dom@18.3.7(@types/react@18.3.31))(@types/react@18.3.31)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
@@ -56,6 +59,15 @@ importers:
         version: link:../engine
 
   packages/engine: {}
+
+  packages/interviews:
+    dependencies:
+      '@chip/challenges':
+        specifier: workspace:*
+        version: link:../challenges
+      '@chip/engine':
+        specifier: workspace:*
+        version: link:../engine
 
 packages:
 

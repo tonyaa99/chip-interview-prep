@@ -4,17 +4,8 @@ import { metrics } from "@chip/engine";
 import { Modal } from "./Modal";
 import { nextChallengeId, summarizeProgress } from "./progress";
 import { toCircuit, useStore } from "./store";
+import { dots, KIND_LABEL, ROLE_LABEL } from "./labels";
 import { notify } from "./notifications";
-
-const KIND_LABEL = { implement: "Build", optimize: "Optimize", debug: "Debug" } as const;
-const ROLE_LABEL = {
-  "logic-design": "Logic Design",
-  verification: "Verification",
-  "post-silicon": "Post-Silicon",
-  physical: "Physical",
-} as const;
-
-const dots = (n: number) => "●".repeat(n) + "○".repeat(3 - n);
 
 function ExplanationModal({
   title,

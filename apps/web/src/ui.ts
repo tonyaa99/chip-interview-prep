@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { clampZoom, ZOOM_DEFAULT } from "./zoom";
 
 /** User interface preferences, remembered in localStorage. Circuit data lives in store.ts, not here. */
 export type ThemePref = "system" | "light" | "dark";
@@ -14,6 +15,10 @@ export interface Prefs {
   bottomCollapsed: boolean;
   /** The first-run welcome card has been dismissed. */
   seenWelcome: boolean;
+  /** Text/layout zoom of the interview conversation panel (1 = normal). */
+  panelZoom: number;
+  /** Zoom of the waveform and timing-diagram viewers (1 = normal). */
+  waveZoom: number;
 }
 
 export const PREFS_KEY = "chip-ui-v1";
@@ -28,6 +33,8 @@ export const DEFAULT_PREFS: Prefs = {
   bottomHeight: BOTTOM_DEFAULT,
   bottomCollapsed: false,
   seenWelcome: false,
+  panelZoom: ZOOM_DEFAULT,
+  waveZoom: ZOOM_DEFAULT,
 };
 
 export const clampBottom = (px: number): number => Math.min(BOTTOM_MAX, Math.max(BOTTOM_MIN, Math.round(px)));
@@ -51,6 +58,8 @@ export function parsePrefs(raw: string | null): Prefs {
   if (typeof j.bottomCollapsed === "boolean") out.bottomCollapsed = j.bottomCollapsed;
   if (typeof j.seenWelcome === "boolean") out.seenWelcome = j.seenWelcome;
   if (typeof j.bottomHeight === "number" && Number.isFinite(j.bottomHeight)) out.bottomHeight = clampBottom(j.bottomHeight);
+  if (typeof j.panelZoom === "number" && Number.isFinite(j.panelZoom)) out.panelZoom = clampZoom(j.panelZoom);
+  if (typeof j.waveZoom === "number" && Number.isFinite(j.waveZoom)) out.waveZoom = clampZoom(j.waveZoom);
   if (j.sections && typeof j.sections === "object" && !Array.isArray(j.sections)) {
     for (const [k, v] of Object.entries(j.sections)) if (typeof v === "boolean") out.sections[k] = v;
   }
@@ -75,6 +84,8 @@ interface UiState extends Prefs {
   toggleBottom: () => void;
   dismissWelcome: () => void;
   setHelpOpen: (open: boolean) => void;
+  setPanelZoom: (z: number) => void;
+  setWaveZoom: (z: number) => void;
 }
 
 export const useUi = create<UiState>((set) => ({
@@ -87,6 +98,8 @@ export const useUi = create<UiState>((set) => ({
   toggleBottom: () => set((s) => ({ bottomCollapsed: !s.bottomCollapsed })),
   dismissWelcome: () => set({ seenWelcome: true }),
   setHelpOpen: (helpOpen) => set({ helpOpen }),
+  setPanelZoom: (z) => set({ panelZoom: clampZoom(z) }),
+  setWaveZoom: (z) => set({ waveZoom: clampZoom(z) }),
 }));
 
 const pick = (s: Prefs): Prefs => ({
@@ -96,6 +109,8 @@ const pick = (s: Prefs): Prefs => ({
   bottomHeight: s.bottomHeight,
   bottomCollapsed: s.bottomCollapsed,
   seenWelcome: s.seenWelcome,
+  panelZoom: s.panelZoom,
+  waveZoom: s.waveZoom,
 });
 
 // Persist only the preference fields whenever they change.

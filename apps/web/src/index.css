@@ -291,7 +291,6 @@ h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: v
 
 .wave { border-top: none; background: var(--wave-bg); max-height: none; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; }
 .wave-head { display: flex; align-items: center; gap: 12px; padding: 6px 10px; font-size: 12px; font-weight: 600; }
-.wave-head button { margin-left: auto; }
 .wave-body { display: flex; overflow-y: auto; padding: 0 10px 8px; }
 .wave-labels { width: 84px; flex: none; font: 11px ui-monospace, monospace; color: var(--text-muted); }
 .wave-labels div { display: flex; align-items: center; }
@@ -408,3 +407,125 @@ kbd { font: 600 12px ui-monospace, Consolas, monospace; padding: 2px 7px; border
 
 /* Selected wire: blue with a soft glow, matching a selected gate. */
 .react-flow__edge.selected .react-flow__edge-path { filter: drop-shadow(0 0 4px var(--accent)); }
+
+/* ==========================================================================
+   Interview questions: picker, progress, conversation panel, scorecard
+   ========================================================================== */
+.tabs button { padding: 6px 4px; }
+
+/* "Beta" marker for the interview mode: a small pill, and on the mode tab it sits on the top-right corner. */
+.beta-badge {
+  display: inline-block; padding: 1px 5px; border-radius: 999px; vertical-align: middle;
+  font-size: 9px; font-weight: 700; line-height: 1.3; letter-spacing: 0.04em; text-transform: uppercase;
+  background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent);
+}
+.tabs button { position: relative; }
+.tab-badge { position: absolute; top: -7px; right: -3px; pointer-events: none; }
+.tabs button.on .tab-badge { background: var(--panel); }
+
+.interviews { margin-top: 4px; }
+.iv-heading { margin: 4px 0 6px; font-size: 14px; text-transform: none; letter-spacing: 0; color: var(--text); }
+.iv-card { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; margin: 10px 0; background: var(--panel); }
+.iv-card h3 { margin: 0 0 6px; font-size: 15px; }
+.iv-card .muted { margin: 8px 0; line-height: 1.45; }
+.iv-best { font-size: 12px; margin: 6px 0; color: var(--text-muted); }
+.iv-best strong { color: var(--text); }
+
+.iv-active { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; margin: 4px 0 8px; background: var(--raised); }
+.iv-active-title { font-weight: 600; font-size: 14px; margin-bottom: 8px; }
+.iv-dots { display: flex; gap: 6px; margin-bottom: 10px; }
+.iv-dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border); background: transparent; }
+.iv-dot.now { border-color: var(--accent); background: var(--accent-soft); }
+.iv-dot.ok { background: var(--signal-1); border-color: var(--signal-1); }
+.iv-dot.ok2 { background: color-mix(in srgb, var(--signal-1) 55%, var(--panel)); border-color: var(--signal-1); }
+.iv-dot.part { background: var(--signal-x); border-color: var(--signal-x); }
+.iv-dot.bad { background: var(--hazard); border-color: var(--hazard); }
+
+.iv-panel { width: 400px; flex: none; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border-subtle); background: var(--panel); }
+.iv-panel.iv-empty { padding: 22px 20px; }
+.iv-panel.iv-empty h2 { margin: 0 0 10px; font-size: 18px; text-transform: none; letter-spacing: 0; color: var(--text); }
+.iv-head { padding: 14px 16px 10px; border-bottom: 1px solid var(--border-subtle); flex: none; }
+.iv-head h2 { margin: 2px 0 0; font-size: 17px; text-transform: none; letter-spacing: 0; color: var(--text); }
+.iv-kicker { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; font-weight: 600; color: var(--accent); }
+
+.iv-log { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 14px 8px; display: flex; flex-direction: column; gap: 10px; }
+.msg { max-width: 92%; padding: 8px 12px; border-radius: 12px; line-height: 1.5; font-size: 14px; animation: pop-in .14s ease-out; }
+.msg p { margin: 0; white-space: pre-wrap; }
+.msg p + p { margin-top: 6px; }
+.msg-who { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; margin-bottom: 2px; opacity: .75; }
+.msg.interviewer { align-self: flex-start; background: var(--raised); border: 1px solid var(--border-subtle); border-top-left-radius: 4px; }
+.msg.you { align-self: flex-end; background: var(--accent); color: var(--on-accent); border-top-right-radius: 4px; }
+.msg.action { align-self: center; max-width: 96%; background: transparent; padding: 2px 8px; font-size: 12.5px; color: var(--text-muted); text-align: center; }
+.msg.action em::before { content: "✎ "; font-style: normal; }
+
+.iv-controls { flex: none; border-top: 1px solid var(--border-subtle); padding: 10px 14px 12px; background: var(--panel); }
+.iv-controls textarea { width: 100%; resize: vertical; min-height: 78px; padding: 8px 10px; font: inherit; font-size: 14px; line-height: 1.45; border-radius: var(--radius-sm); }
+.iv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.iv-controls > p { margin: 8px 0 0; }
+
+.scorecard { flex: none; max-height: 62%; overflow-y: auto; border-top: 1px solid var(--border-subtle); padding: 14px 16px 16px; background: var(--panel); }
+.scorecard h3 { margin: 0 0 6px; font-size: 16px; }
+.scorecard h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--text-muted); }
+.score-big { display: flex; align-items: baseline; gap: 10px; }
+.score-pct { font-size: 34px; font-weight: 700; line-height: 1; }
+.score-rating { font-size: 15px; font-weight: 600; color: var(--accent); }
+.score-steps, .review { margin: 8px 0 0; padding: 0; list-style: none; }
+.score-steps li, .review li { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border-subtle); font-size: 13px; line-height: 1.4; }
+.score-text { flex: 1; }
+.score-icon { flex: none; width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; color: #0b1220; }
+.score-icon.ok { background: var(--signal-1); }
+.score-icon.ok2 { background: color-mix(in srgb, var(--signal-1) 60%, var(--panel)); }
+.score-icon.part { background: var(--signal-x); }
+.score-icon.bad { background: var(--hazard); color: #fff; }
+.review li { justify-content: space-between; align-items: center; }
+.review li button { flex: none; }
+
+@media (prefers-reduced-motion: reduce) { .msg { animation: none; } }
+
+/* ==========================================================================
+   Zoom controls, waveform signal rows (hide / reorder), conversation-panel zoom
+   ========================================================================== */
+.zoomctl { display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--panel); }
+.zoomctl .icon-btn { padding: 4px 6px; border-radius: 0; }
+.zoomctl .icon-btn:disabled { opacity: .35; }
+.zoom-value { min-width: 46px; border: none; border-radius: 0; border-left: 1px solid var(--border); border-right: 1px solid var(--border); background: transparent; padding: 4px 6px; font-size: 11px; font-variant-numeric: tabular-nums; }
+
+.wave-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.wave-labels { width: 138px; }
+.wave-label { display: flex; align-items: center; gap: 2px; padding-right: 2px; border-top: 2px solid transparent; border-radius: 3px; }
+.wave-label.over { border-top-color: var(--accent); background: var(--accent-soft); }
+.wave-label.dragging { opacity: .4; }
+.wave-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wave-grip, .wave-eye { flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 2px; border: none; background: transparent; color: var(--text-muted); border-radius: 4px; }
+.wave-grip { cursor: grab; }
+.wave-grip:active { cursor: grabbing; }
+.wave-grip:hover:not(:disabled), .wave-eye:hover:not(:disabled) { color: var(--text); background: var(--raised-hover); }
+.wave-eye { opacity: 0; }
+.wave-label:hover .wave-eye, .wave-eye:focus-visible { opacity: 1; }
+
+.signal-menu { min-width: 190px; max-height: 320px; padding: 6px; }
+.signal-menu-actions { display: flex; gap: 6px; padding-bottom: 6px; margin-bottom: 4px; border-bottom: 1px solid var(--border-subtle); }
+.signal-menu-actions button { flex: 1; }
+.signal-menu-items { overflow-y: auto; max-height: 240px; }
+.signal-menu-items label { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 4px; font: 12px ui-monospace, Consolas, monospace; cursor: pointer; }
+.signal-menu-items label:hover { background: var(--raised-hover); }
+
+/* The conversation panel scales from one font size, so everything inside follows the zoom. */
+.iv-panel { font-size: calc(14px * var(--iv-zoom, 1)); }
+.iv-panel .iv-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.iv-panel .iv-head h2 { font-size: 1.2em; }
+.iv-panel .iv-kicker { font-size: .78em; }
+.iv-panel .msg { font-size: 1em; }
+.iv-panel .msg-who { font-size: .72em; }
+.iv-panel .msg.action { font-size: .9em; }
+.iv-panel .iv-controls textarea { font-size: 1em; }
+.iv-panel .muted, .iv-panel .small-inline { font-size: .86em; }
+.iv-panel .iv-actions button { font-size: .86em; }
+.iv-panel .scorecard h3 { font-size: 1.15em; }
+.iv-panel .scorecard h4 { font-size: .85em; }
+.iv-panel .score-pct { font-size: 2.4em; }
+.iv-panel .score-rating { font-size: 1.05em; }
+.iv-panel .score-steps li, .iv-panel .review li { font-size: .93em; }
+.iv-panel .review li button { font-size: .86em; }
+.iv-panel .score-icon { font-size: .85em; width: 1.45em; height: 1.45em; }
+.iv-panel.iv-empty h2 { font-size: 1.3em; }

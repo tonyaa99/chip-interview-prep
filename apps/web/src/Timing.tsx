@@ -10,6 +10,8 @@ import {
 } from "@chip/engine";
 import { valueColor } from "./signal";
 import { hasValue, toCircuit, useStore } from "./store";
+import { useUi } from "./ui";
+import { ZoomControls } from "./ZoomControls";
 
 const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 
@@ -115,7 +117,7 @@ export function TimingPanel() {
           onCommit={(v) => setPeriod(v ?? null)}
         />
       )}
-      {mode === "challenge" && period !== null && <p className="muted">Clock period for this level: {period}</p>}
+      {mode !== "sandbox" && period !== null && <p className="muted">Clock period for this {mode === "interview" ? "step" : "level"}: {period}</p>}
       {period !== null && timing && (
         <p className={timing.met ? "slack ok" : "slack bad"}>
           {timing.met
@@ -129,8 +131,8 @@ export function TimingPanel() {
 
 // ---------------------------------------------------------------------------
 
-const ROW_H = 36;
-const TICK_W = 46;
+const BASE_ROW_H = 36;
+const BASE_TICK_W = 46;
 const PAD = 7;
 
 interface Run {
@@ -153,6 +155,10 @@ export function TimingDiagram() {
   const [tChange, setTChange] = useState(1);
   const [period, setPeriod] = useState(8);
   const [cycles, setCycles] = useState(3);
+  const zoom = useUi((s) => s.waveZoom);
+  const setWaveZoom = useUi((s) => s.setWaveZoom);
+  const ROW_H = Math.round(BASE_ROW_H * zoom);
+  const TICK_W = BASE_TICK_W * zoom;
 
   const clockOnly = chosen === "__clock__" && hasClock;
   const inputId = clockOnly ? "" : inputs.some((n) => n.id === chosen) ? chosen : (inputs[0]?.id ?? "");
@@ -217,6 +223,7 @@ export function TimingDiagram() {
           </>
         )}
         <button className="primary" onClick={trace}>Trace with delays</button>
+        <ZoomControls value={zoom} onChange={setWaveZoom} label="timing diagram" />
         <span className="muted small-inline">
           Other inputs keep their switch values; clocks start low. Use whole or half numbers. Delays: see the Δ badges.
         </span>

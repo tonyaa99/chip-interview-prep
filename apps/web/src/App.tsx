@@ -1,12 +1,15 @@
 import { BottomPanel } from "./BottomPanel";
 import { Canvas } from "./Canvas";
 import { HelpModal } from "./Help";
+import { InterviewPanel } from "./InterviewPanel";
 import { Sidebar } from "./Sidebar";
 import { useShortcuts } from "./shortcuts";
+import { useStore } from "./store";
 import { Toaster } from "./Toast";
 
 export function App() {
   useShortcuts();
+  const interview = useStore((s) => s.mode === "interview");
   return (
     <div className="app">
       <Sidebar />
@@ -14,6 +17,7 @@ export function App() {
         <Canvas />
         <BottomPanel />
       </div>
+      {interview && <InterviewPanel />}
       <Toaster />
       <HelpModal />
     </div>

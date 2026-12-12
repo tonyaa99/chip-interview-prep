@@ -43,9 +43,9 @@ describe("placing parts", () => {
     expect(s().nodes.find((n) => n.id === "XOR1")!.position.x).toBeGreaterThan(0);
   });
 
-  it("new wires are drawn as right-angled (smoothstep) edges", () => {
+  it("new wires use the routed (right-angled) edge type", () => {
     expect(s().edges.length).toBeGreaterThan(0);
-    for (const e of s().edges) expect(e.type).toBe("smoothstep");
+    for (const e of s().edges) expect(e.type).toBe("routed");
   });
 });
 
@@ -220,6 +220,8 @@ describe("saved interface preferences", () => {
         bottomHeight: 420,
         bottomCollapsed: true,
         seenWelcome: true,
+        panelZoom: 1.5,
+        waveZoom: 0.75,
       }),
     );
     expect(p).toEqual({
@@ -229,6 +231,8 @@ describe("saved interface preferences", () => {
       bottomHeight: 420,
       bottomCollapsed: true,
       seenWelcome: true,
+      panelZoom: 1.5,
+      waveZoom: 0.75,
     });
 
     const partial = parsePrefs('{"sidebarCollapsed":"nope","bottomHeight":"tall","themePref":"dark"}');

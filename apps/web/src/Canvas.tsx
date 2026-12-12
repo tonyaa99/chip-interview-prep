@@ -3,6 +3,8 @@ import { useEffect, useMemo, type DragEvent } from "react";
 import { GateNode } from "./GateNode";
 import { shapeFor } from "./GateShape";
 import { PART_MIME } from "./parts";
+import { RoutedEdge } from "./RoutedEdge";
+import { routeEdges } from "./routing";
 import { valueColor } from "./signal";
 import { useStore } from "./store";
 import { useResolvedTheme } from "./theme";
@@ -11,6 +13,7 @@ import { useUi } from "./ui";
 import { Welcome } from "./Welcome";
 
 const nodeTypes = { gate: GateNode };
+const edgeTypes = { routed: RoutedEdge };
 const GRID = 16;
 
 /** The circuit canvas: pan/zoom/drag, drop target for palette parts, toolbar and first-run overlays. */
@@ -38,15 +41,18 @@ export function Canvas() {
 
   // Color each wire by the value it carries. A selected wire turns blue and thick, like a selected gate,
   // so it is clear what Delete will remove.
+  const routes = useMemo(() => routeEdges(nodes, edges), [nodes, edges]);
   const styledEdges = useMemo(
     () =>
       edges.map((e) => ({
         ...e,
+        type: "routed",
+        data: routes[e.id],
         style: e.selected
           ? { stroke: "var(--accent)", strokeWidth: 4 }
           : { stroke: valueColor(sim.values[`${e.source}.${e.sourceHandle ?? "y"}`]), strokeWidth: 2 },
       })),
-    [edges, sim],
+    [edges, sim, routes],
   );
 
   const onDragOver = (e: DragEvent) => {
@@ -72,19 +78,20 @@ export function Canvas() {
         nodes={nodes}
         edges={styledEdges}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
         onNodeDragStart={checkpoint}
         isValidConnection={isValidConnection}
-        defaultEdgeOptions={{ type: "smoothstep" }}
+        defaultEdgeOptions={{ type: "routed" }}
         connectionLineType={ConnectionLineType.SmoothStep}
         snapToGrid
         snapGrid={[GRID, GRID]}
         colorMode={theme}
       >
         <Background gap={GRID} />
-        <MiniMap pannable zoomable />
+        {nodes.length > 0 && <MiniMap pannable zoomable />}
         <Toolbar />
       </ReactFlow>
       {empty && (seenWelcome ? <p className="empty-hint">Drag a part from the left onto the canvas, or click one to place it.</p> : <Welcome />)}

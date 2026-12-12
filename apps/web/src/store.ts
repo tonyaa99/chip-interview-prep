@@ -148,6 +148,20 @@ interface State {
   redo: () => void;
   mode: Mode;
   challengeId: string | null;
+  /** The interview being taken (interview mode only). */
+  interviewId: string | null;
+  /** Parts the palette offers and paste allows. null = everything. Set by a challenge level or an interview step. */
+  allowedTypes: string[] | null;
+  /** Switch to the Interview section with an empty whiteboard (no interview open yet). */
+  enterInterview: () => void;
+  /** Put a circuit on the interview whiteboard. Clears undo history and re-fits the view. */
+  loadForInterview: (
+    nodes: GateNode[],
+    edges: Edge[],
+    opts: { interviewId: string; allowedTypes: string[] | null; period: number | null },
+  ) => void;
+  /** Reload an interview's last whiteboard from storage. Returns false if nothing was saved. */
+  restoreInterviewBoard: (id: string, opts: { allowedTypes: string[] | null; period: number | null }) => boolean;
   progress: Record<string, LevelProgress>;
   enterSandbox: () => void;
   enterChallenge: (id: string) => void;
@@ -237,7 +251,7 @@ export function deserialize(json: unknown): Snapshot {
 const STORAGE_KEY = "chip-sandbox-v1";
 const PROGRESS_KEY = "chip-progress-v1";
 
-export type Mode = "sandbox" | "challenge";
+export type Mode = "sandbox" | "challenge" | "interview";
 export interface LevelProgress {
   passed: boolean;
   rating: "solved" | "optimal";
@@ -246,8 +260,12 @@ export interface LevelProgress {
 }
 
 /** Each sandbox and each challenge keeps its own autosaved circuit. */
-const storageKey = (mode: Mode, challengeId: string | null): string =>
-  mode === "challenge" && challengeId ? `chip-challenge-${challengeId}-v1` : STORAGE_KEY;
+const storageKey = (mode: Mode, id: string | null): string =>
+  mode === "challenge" && id
+    ? `chip-challenge-${id}-v1`
+    : mode === "interview" && id
+      ? `chip-interview-board-${id}-v1`
+      : STORAGE_KEY;
 
 function restoreFrom(key: string): Snapshot | null {
   try {
@@ -320,6 +338,8 @@ export const useStore = create<State>((set, get) => {
     },
     mode: "sandbox" as Mode,
     challengeId: null,
+    interviewId: null,
+    allowedTypes: null,
     progress: loadProgress(),
     layoutVersion: 0,
     clipboard: null,
@@ -328,7 +348,7 @@ export const useStore = create<State>((set, get) => {
     enterSandbox: () => {
       const snap = restoreFrom(STORAGE_KEY) ?? { nodes: [], edges: [] };
       set({ period: null });
-      set({ mode: "sandbox", challengeId: null, past: [], future: [], layoutVersion: get().layoutVersion + 1, ...settle(snap.nodes, snap.edges, true) });
+      set({ mode: "sandbox", challengeId: null, interviewId: null, allowedTypes: null, past: [], future: [], layoutVersion: get().layoutVersion + 1, ...settle(snap.nodes, snap.edges, true) });
       set({ trace: [sampleOf(get().nodes, get().sim)] });
     },
 
@@ -337,8 +357,45 @@ export const useStore = create<State>((set, get) => {
       if (!ch) return;
       const snap = restoreFrom(storageKey("challenge", id)) ?? deserialize(ch.start);
       set({ period: ch.period ?? null }); // so the Timing panel shows the level's real slack
-      set({ mode: "challenge", challengeId: id, past: [], future: [], layoutVersion: get().layoutVersion + 1, ...settle(snap.nodes, snap.edges, true) });
+      set({ mode: "challenge", challengeId: id, interviewId: null, allowedTypes: ch.allowedTypes, past: [], future: [], layoutVersion: get().layoutVersion + 1, ...settle(snap.nodes, snap.edges, true) });
       set({ trace: [sampleOf(get().nodes, get().sim)] });
+    },
+
+    enterInterview: () => {
+      set({ period: null });
+      set({
+        mode: "interview",
+        challengeId: null,
+        interviewId: null,
+        allowedTypes: null,
+        past: [],
+        future: [],
+        layoutVersion: get().layoutVersion + 1,
+        ...settle([], [], true),
+      });
+      set({ trace: [sampleOf(get().nodes, get().sim)] });
+    },
+
+    loadForInterview: (nodes, edges, opts) => {
+      set({ period: opts.period }); // before settling, so slack is computed for this period
+      set({
+        mode: "interview",
+        challengeId: null,
+        interviewId: opts.interviewId,
+        allowedTypes: opts.allowedTypes,
+        past: [],
+        future: [],
+        layoutVersion: get().layoutVersion + 1,
+        ...settle(nodes, edges, true),
+      });
+      set({ trace: [sampleOf(get().nodes, get().sim)] });
+    },
+
+    restoreInterviewBoard: (id, opts) => {
+      const snap = restoreFrom(storageKey("interview", id));
+      if (!snap) return false;
+      get().loadForInterview(snap.nodes, snap.edges, { interviewId: id, ...opts });
+      return true;
     },
 
     resetChallenge: () => {
@@ -389,7 +446,7 @@ export const useStore = create<State>((set, get) => {
 
     onConnect: (conn) => {
       push();
-      set(settle(get().nodes, addEdge({ ...conn, type: "smoothstep" }, get().edges)));
+      set(settle(get().nodes, addEdge({ ...conn, type: "routed" }, get().edges)));
     },
 
     // One driver per input pin, and no wiring a component to itself.
@@ -430,10 +487,10 @@ export const useStore = create<State>((set, get) => {
     },
 
     paste: () => {
-      const { clipboard, nodes, edges, mode, challengeId, pasteCount } = get();
+      const { clipboard, nodes, edges, allowedTypes, pasteCount } = get();
       if (!clipboard) return 0;
-      // In a challenge only the level's own parts may be added (no extra INPUT/OUTPUT/CLOCK).
-      const allowed = mode === "challenge" && challengeId ? getChallenge(challengeId)?.allowedTypes : undefined;
+      // In a challenge or an interview step only the allowed parts may be added (no extra INPUT/OUTPUT/CLOCK).
+      const allowed = allowedTypes ?? undefined;
       const usable = clipboard.nodes.filter((n) => !allowed || allowed.includes(n.data.type));
       if (usable.length === 0) return 0;
 
@@ -537,8 +594,10 @@ let lastSaved = { nodes: initial.nodes, edges: initial.edges };
 useStore.subscribe((s) => {
   if (s.nodes === lastSaved.nodes && s.edges === lastSaved.edges) return;
   lastSaved = { nodes: s.nodes, edges: s.edges };
+  const id = s.mode === "interview" ? s.interviewId : s.challengeId;
+  if (s.mode !== "sandbox" && !id) return; // the interview picker has no board; don't clobber the sandbox save
   try {
-    localStorage.setItem(storageKey(s.mode, s.challengeId), JSON.stringify(serialize(s.nodes, s.edges)));
+    localStorage.setItem(storageKey(s.mode, id), JSON.stringify(serialize(s.nodes, s.edges)));
   } catch {
     /* storage unavailable: ignore */
   }

@@ -38,6 +38,28 @@ const PATHS = {
     </>
   ),
   list: <path d="M3 4.5h10M3 8h10M3 11.5h6" />,
+  eye: (
+    <>
+      <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" />
+      <circle cx="8" cy="8" r="2" />
+    </>
+  ),
+  eyeOff: (
+    <>
+      <path d="M1.5 8S4 3.5 8 3.5c1.2 0 2.3.4 3.3 1M14.5 8S12 12.5 8 12.5c-1.2 0-2.3-.4-3.3-1" />
+      <path d="M2.5 2.5l11 11" />
+    </>
+  ),
+  grip: (
+    <g fill="currentColor" stroke="none">
+      <circle cx="6" cy="4" r="1.1" />
+      <circle cx="10" cy="4" r="1.1" />
+      <circle cx="6" cy="8" r="1.1" />
+      <circle cx="10" cy="8" r="1.1" />
+      <circle cx="6" cy="12" r="1.1" />
+      <circle cx="10" cy="12" r="1.1" />
+    </g>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof PATHS;
