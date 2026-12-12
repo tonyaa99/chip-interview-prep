@@ -93,6 +93,7 @@ export function Toolbar() {
   const sidebarCollapsed = useUi((s) => s.sidebarCollapsed);
   const toggleSidebar = useUi((s) => s.toggleSidebar);
   const setHelpOpen = useUi((s) => s.setHelpOpen);
+  const setFeedbackOpen = useUi((s) => s.setFeedbackOpen);
   const fileRef = useRef<HTMLInputElement>(null);
   const sandbox = mode === "sandbox";
 
@@ -160,6 +161,12 @@ export function Toolbar() {
       </Panel>
 
       <Panel position="top-right" className="toolbar">
+        <div className="tool-group">
+          <button className="icon-btn with-label" onClick={() => setFeedbackOpen(true)} title="Send feedback: a problem, an idea, or what you think">
+            <Icon name="chat" />
+            <span>Feedback</span>
+          </button>
+        </div>
         <div className="tool-group">
           <ThemeToggle />
         </div>

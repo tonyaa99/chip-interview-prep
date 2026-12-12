@@ -1,5 +1,6 @@
 import { BottomPanel } from "./BottomPanel";
 import { Canvas } from "./Canvas";
+import { FeedbackModal } from "./FeedbackForm";
 import { HelpModal } from "./Help";
 import { InterviewPanel } from "./InterviewPanel";
 import { Sidebar } from "./Sidebar";
@@ -20,6 +21,7 @@ export function App() {
       {interview && <InterviewPanel />}
       <Toaster />
       <HelpModal />
+      <FeedbackModal />
     </div>
   );
 }

@@ -77,6 +77,8 @@ function load(): Prefs {
 interface UiState extends Prefs {
   /** Transient (not saved): the keyboard-shortcut help is open. */
   helpOpen: boolean;
+  /** Transient (not saved): the feedback form is open. */
+  feedbackOpen: boolean;
   setThemePref: (p: ThemePref) => void;
   toggleSidebar: () => void;
   setSection: (id: string, open: boolean) => void;
@@ -84,6 +86,7 @@ interface UiState extends Prefs {
   toggleBottom: () => void;
   dismissWelcome: () => void;
   setHelpOpen: (open: boolean) => void;
+  setFeedbackOpen: (open: boolean) => void;
   setPanelZoom: (z: number) => void;
   setWaveZoom: (z: number) => void;
 }
@@ -91,6 +94,7 @@ interface UiState extends Prefs {
 export const useUi = create<UiState>((set) => ({
   ...load(),
   helpOpen: false,
+  feedbackOpen: false,
   setThemePref: (themePref) => set({ themePref }),
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   setSection: (id, open) => set((s) => ({ sections: { ...s.sections, [id]: open } })),
@@ -98,6 +102,7 @@ export const useUi = create<UiState>((set) => ({
   toggleBottom: () => set((s) => ({ bottomCollapsed: !s.bottomCollapsed })),
   dismissWelcome: () => set({ seenWelcome: true }),
   setHelpOpen: (helpOpen) => set({ helpOpen }),
+  setFeedbackOpen: (feedbackOpen) => set({ feedbackOpen }),
   setPanelZoom: (z) => set({ panelZoom: clampZoom(z) }),
   setWaveZoom: (z) => set({ waveZoom: clampZoom(z) }),
 }));

@@ -154,10 +154,10 @@ button:disabled { opacity: .45; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 button.primary:hover:not(:disabled) { background: var(--accent-hover); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-input, select {
+input, select, textarea {
   background: var(--field); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm);
 }
-input:focus-visible, select:focus-visible { outline-offset: 0; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offset: 0; }
 
 h1 { font-size: 18px; margin: 0; }
 h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--text-muted); margin: 14px 0 6px; }
@@ -529,3 +529,23 @@ kbd { font: 600 12px ui-monospace, Consolas, monospace; padding: 2px 7px; border
 .iv-panel .review li button { font-size: .86em; }
 .iv-panel .score-icon { font-size: .85em; width: 1.45em; height: 1.45em; }
 .iv-panel.iv-empty h2 { font-size: 1.3em; }
+
+/* Feedback form (FeedbackForm.tsx) */
+.fb-form { display: flex; flex-direction: column; gap: 14px; }
+.fb-form > .muted { margin: 0; font-size: 13px; line-height: 1.45; }
+.fb-field { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text); }
+.fb-field legend { padding: 0; margin-bottom: 6px; }
+.fb-field textarea, .fb-field input { font: inherit; font-weight: 400; font-size: 14px; padding: 8px 10px; border-radius: var(--radius-sm); }
+.fb-field textarea { resize: vertical; min-height: 96px; line-height: 1.45; }
+.fb-stars { display: flex; gap: 2px; }
+.fb-star { border: 0; background: none; padding: 0 3px; font-size: 26px; line-height: 1; color: var(--text-muted); cursor: pointer; }
+.fb-star.on { color: var(--signal-x); }
+.fb-star:hover { color: var(--signal-x); }
+.fb-kinds { display: flex; gap: 6px; }
+.fb-kinds button { flex: 1; padding: 6px; font-weight: 400; }
+.fb-kinds button.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.fb-context { margin: 0; }
+.fb-errors { margin: 0; padding: 8px 12px 8px 26px; border: 1px solid var(--bad-border); border-radius: var(--radius-sm); background: var(--bad-bg); color: var(--bad); font-size: 13px; }
+.fb-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.fb-thanks p { margin: 4px 0 16px; font-size: 14px; line-height: 1.5; }
+.fb-thanks { padding-bottom: 4px; }
