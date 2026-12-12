@@ -173,7 +173,8 @@ h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: v
 .app { display: flex; height: 100%; }
 .side { width: 300px; flex: none; padding: 14px; overflow-y: auto; background: var(--panel); border-right: 1px solid var(--border-subtle); transition: width .15s, padding .15s; }
 .side.collapsed { width: 0; padding: 0; overflow: hidden; border-right: none; visibility: hidden; }
-.side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.side-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 12px; }
+.side-credit { font-size: 11px; color: var(--text-muted); white-space: nowrap; }
 .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .canvas { flex: 1; min-height: 0; position: relative; }
 

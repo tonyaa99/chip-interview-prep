@@ -92,6 +92,7 @@ export function Sidebar() {
     <aside className={`side${collapsed ? " collapsed" : ""}`} aria-label="Sidebar" aria-hidden={collapsed}>
       <div className="side-head">
         <h1>Logic Lab</h1>
+        <span className="side-credit">by Anthony Aronovich</span>
       </div>
       <div className="tabs" role="tablist">
         <button role="tab" aria-selected={mode === "sandbox"} className={mode === "sandbox" ? "on" : ""} onClick={() => { track("section-open", { section: "sandbox" }); enterSandbox(); }}>
