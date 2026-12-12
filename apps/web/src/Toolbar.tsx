@@ -162,9 +162,9 @@ export function Toolbar() {
 
       <Panel position="top-right" className="toolbar">
         <div className="tool-group">
-          <button className="icon-btn with-label" onClick={() => setFeedbackOpen(true)} title="Send feedback: a problem, an idea, or what you think">
+          <button className="icon-btn with-label" onClick={() => setFeedbackOpen(true)} title="Contact the developer: a question, a problem, an idea, or what you think">
             <Icon name="chat" />
-            <span>Feedback</span>
+            <span>Contact</span>
           </button>
         </div>
         <div className="tool-group">

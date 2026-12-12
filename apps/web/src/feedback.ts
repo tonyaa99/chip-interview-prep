@@ -1,5 +1,6 @@
 /**
- * Feedback form logic, kept free of React so it can be tested. Submissions go to Netlify Forms: the site
+ * Contact form logic (the toolbar's "Contact" button; the Netlify form keeps its original name "feedback" so
+ * every message, old and new, lands in one submission list). Logic, kept free of React so it can be tested. Submissions go to Netlify Forms: the site
  * posts a URL-encoded body with `form-name` to its own root, and Netlify stores it and emails the owner.
  * Netlify only accepts a form it found in the static HTML at deploy time, so index.html carries a hidden
  * copy of this form whose fields must match FEEDBACK_FIELDS (feedback.test.ts checks that).
@@ -7,15 +8,18 @@
 
 export const FORM_NAME = "feedback";
 
-export type FeedbackKind = "problem" | "idea" | "general";
+export type FeedbackKind = "question" | "problem" | "idea" | "general";
 
 export const KIND_LABELS: Record<FeedbackKind, string> = {
+  question: "Question",
   problem: "Problem",
   idea: "Idea",
   general: "General",
 };
 
 export interface Feedback {
+  /** Optional, how to address the person in a reply. */
+  name: string;
   /** 1-5 stars, 0 = not given. */
   rating: number;
   kind: FeedbackKind;
@@ -29,10 +33,11 @@ export interface Feedback {
 }
 
 /** Every field posted to Netlify. `bot-field` is the honeypot: people never see it, spam bots fill it in. */
-export const FEEDBACK_FIELDS = ["rating", "kind", "message", "email", "where", "browser", "bot-field"] as const;
+export const FEEDBACK_FIELDS = ["name", "rating", "kind", "message", "email", "where", "browser", "bot-field"] as const;
 
 export const MIN_MESSAGE = 3;
 export const MAX_MESSAGE = 5000;
+export const MAX_NAME = 100;
 
 /** Problems with the form, as messages to show. Empty = ready to send. */
 export function validateFeedback(f: Feedback): string[] {
@@ -40,6 +45,7 @@ export function validateFeedback(f: Feedback): string[] {
   const message = f.message.trim();
   if (message.length < MIN_MESSAGE) errors.push("Please write a message.");
   else if (message.length > MAX_MESSAGE) errors.push(`Please keep the message under ${MAX_MESSAGE} characters.`);
+  if (f.name.trim().length > MAX_NAME) errors.push(`Please keep the name under ${MAX_NAME} characters.`);
   const email = f.email.trim();
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.push("That email address does not look right.");
   return errors;
@@ -47,6 +53,7 @@ export function validateFeedback(f: Feedback): string[] {
 
 export function encodeFeedback(f: Feedback): string {
   const fields: Record<(typeof FEEDBACK_FIELDS)[number], string> = {
+    name: f.name.trim(),
     rating: f.rating >= 1 && f.rating <= 5 ? String(f.rating) : "not given",
     kind: KIND_LABELS[f.kind],
     message: f.message.trim(),
@@ -68,9 +75,9 @@ export async function sendFeedback(f: Feedback, fetchFn: typeof fetch = fetch): 
       body: encodeFeedback(f),
     });
   } catch {
-    throw new Error("Your feedback could not be sent. Please check your internet connection and try again.");
+    throw new Error("Your message could not be sent. Please check your internet connection and try again.");
   }
-  if (!res.ok) throw new Error(`Your feedback could not be sent (${res.status}). Please try again later.`);
+  if (!res.ok) throw new Error(`Your message could not be sent (${res.status}). Please try again later.`);
 }
 
 export function whereLabel(s: { mode: string; challengeTitle: string | null; interviewTitle: string | null }): string {

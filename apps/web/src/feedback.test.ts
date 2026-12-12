@@ -11,13 +11,14 @@ import {
   type Feedback,
 } from "./feedback";
 
-const good: Feedback = { rating: 4, kind: "idea", message: "Add a JK flip-flop please", email: "", where: "Sandbox", browser: "Chrome 140 on Windows" };
+const good: Feedback = { name: "", rating: 4, kind: "idea", message: "Add a JK flip-flop please", email: "", where: "Sandbox", browser: "Chrome 140 on Windows" };
 
 describe("validateFeedback", () => {
   it("accepts a filled-in form; rating and email are optional", () => {
     expect(validateFeedback(good)).toEqual([]);
     expect(validateFeedback({ ...good, rating: 0 })).toEqual([]);
     expect(validateFeedback({ ...good, email: "me@example.com" })).toEqual([]);
+    expect(validateFeedback({ ...good, name: "Sam", email: "sam@example.com" })).toEqual([]);
   });
 
   it("needs a message of a few characters", () => {
@@ -27,17 +28,19 @@ describe("validateFeedback", () => {
 
   it("rejects an email that cannot be one, and caps the message length", () => {
     expect(validateFeedback({ ...good, email: "not-an-email" })).toEqual(["That email address does not look right."]);
+    expect(validateFeedback({ ...good, name: "n".repeat(101) })).toEqual(["Please keep the name under 100 characters."]);
     expect(validateFeedback({ ...good, message: "x".repeat(5001) })).toEqual(["Please keep the message under 5000 characters."]);
   });
 });
 
 describe("encodeFeedback", () => {
   it("is a form body Netlify understands: form-name plus every field, URL-encoded", () => {
-    const body = new URLSearchParams(encodeFeedback({ ...good, message: "a & b = c" }));
+    const body = new URLSearchParams(encodeFeedback({ ...good, name: "  Sam Lee ", kind: "question", message: "a & b = c" }));
+    expect(body.get("name")).toBe("Sam Lee");
     expect(body.get("form-name")).toBe(FORM_NAME);
     expect(body.get("message")).toBe("a & b = c");
     expect(body.get("rating")).toBe("4");
-    expect(body.get("kind")).toBe("Idea");
+    expect(body.get("kind")).toBe("Question");
     expect(body.get("bot-field")).toBe("");
     for (const f of FEEDBACK_FIELDS) expect(body.has(f)).toBe(true);
   });

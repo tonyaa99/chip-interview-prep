@@ -1,5 +1,5 @@
 # Netlify build settings. The site is static: the web app is built with Vite into apps/web/dist.
-# Feedback is collected by Netlify Forms (see apps/web/src/feedback.ts); turn on form detection in the
+# Contact-form messages are collected by Netlify Forms (see apps/web/src/feedback.ts); turn on form detection in the
 # Netlify site settings (Forms) and add an email notification there to get each submission by mail.
 [build]
   command = "pnpm --filter @chip/web build"

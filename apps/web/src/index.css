@@ -537,6 +537,8 @@ kbd { font: 600 12px ui-monospace, Consolas, monospace; padding: 2px 7px; border
 .fb-field legend { padding: 0; margin-bottom: 6px; }
 .fb-field textarea, .fb-field input { font: inherit; font-weight: 400; font-size: 14px; padding: 8px 10px; border-radius: var(--radius-sm); }
 .fb-field textarea { resize: vertical; min-height: 96px; line-height: 1.45; }
+.fb-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 560px) { .fb-row { grid-template-columns: 1fr; } }
 .fb-stars { display: flex; gap: 2px; }
 .fb-star { border: 0; background: none; padding: 0 3px; font-size: 26px; line-height: 1; color: var(--text-muted); cursor: pointer; }
 .fb-star.on { color: var(--signal-x); }

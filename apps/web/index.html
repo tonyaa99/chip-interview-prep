@@ -17,10 +17,11 @@
   <body>
     <div id="root"></div>
     <!--
-      Netlify Forms only accepts forms it finds in this static HTML at deploy time. The real feedback form is
+      Netlify Forms only accepts forms it finds in this static HTML at deploy time. The real contact form is
       drawn by React (FeedbackForm.tsx) and posts these same fields; keep the two lists in step (feedback.ts).
     -->
     <form name="feedback" data-netlify="true" netlify-honeypot="bot-field" hidden>
+      <input name="name" />
       <input name="rating" />
       <input name="kind" />
       <textarea name="message"></textarea>
