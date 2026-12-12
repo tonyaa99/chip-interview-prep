@@ -1,4 +1,5 @@
 import { getChallenge } from "@chip/challenges";
+import { track } from "./analytics";
 import { getInterview } from "@chip/interviews";
 import { useState, type FormEvent } from "react";
 import {
@@ -57,6 +58,7 @@ function FeedbackForm({ onClose }: { onClose: () => void }) {
     setStatus("sending");
     try {
       await sendFeedback(feedback);
+      track("feedback-sent", { kind, rating });
       setStatus("sent");
     } catch (err) {
       setStatus("editing");

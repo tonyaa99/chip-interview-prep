@@ -1,4 +1,5 @@
 import { grade, type StartCircuit } from "@chip/challenges";
+import { scoreBand, track } from "./analytics";
 import {
   applyBoardChanges,
   challengeFor,
@@ -99,6 +100,7 @@ export const useInterviews = create<InterviewState>((set, get) => {
     if (s.finished) {
       delete sessions[interview.id];
       const percent = summarize(interview, s.results).percent;
+      if (!get().session?.finished) track("interview-finish", { interview: interview.id, score: scoreBand(percent), rating: ratingFor(percent) });
       const prev = records[interview.id];
       const best = Math.max(prev?.best ?? 0, percent);
       const rec: InterviewRecord = { best, rating: ratingFor(best), runs: (prev?.runs ?? 0) + 1, lastAt: Date.now() };
@@ -140,6 +142,7 @@ export const useInterviews = create<InterviewState>((set, get) => {
       const interview = getInterview(id);
       if (!interview) return;
       const saved = get().sessions[id];
+      track("interview-start", { interview: id, resumed: !!saved });
       if (saved) {
         set({ activeId: id, session: saved });
         restoreBoard(interview, saved);
@@ -159,6 +162,7 @@ export const useInterviews = create<InterviewState>((set, get) => {
       const sessions = { ...get().sessions };
       delete sessions[cur.interview.id];
       set({ sessions });
+      track("interview-start", { interview: cur.interview.id, resumed: false });
       begin(cur.interview);
     },
 
@@ -179,7 +183,9 @@ export const useInterviews = create<InterviewState>((set, get) => {
 
     hint: () => {
       const cur = open();
-      if (cur) apply(cur.interview, hintFor(cur.interview, cur.session));
+      if (!cur) return;
+      track("interview-hint", { interview: cur.interview.id, step: cur.session.stepIndex + 1 });
+      apply(cur.interview, hintFor(cur.interview, cur.session));
     },
 
     describe: () => {
@@ -189,7 +195,9 @@ export const useInterviews = create<InterviewState>((set, get) => {
 
     skip: () => {
       const cur = open();
-      if (cur) apply(cur.interview, skipStep(cur.interview, cur.session));
+      if (!cur) return;
+      track("interview-skip", { interview: cur.interview.id, step: cur.session.stepIndex + 1 });
+      apply(cur.interview, skipStep(cur.interview, cur.session));
     },
   };
 });

@@ -271,3 +271,32 @@ describe("grouping the conversation", () => {
     expect(groupMessages([])).toEqual([]);
   });
 });
+
+describe("usage counts sent while taking an interview", () => {
+  it("one start, the skipped step, and exactly one finish with a score range; never the typed answers", () => {
+    const sent: [string, Record<string, unknown>][] = [];
+    const g = globalThis as unknown as { window?: unknown };
+    g.window = { umami: { track: (name: string, data: Record<string, unknown>) => sent.push([name, data]) } };
+    try {
+      it_().open(ID);
+      it_().answer(A1);
+      st().addNode("NOT");
+      connect("F0", "q", "NOT1", "a");
+      connect("NOT1", "y", "F0", "d");
+      it_().checkCircuit();
+      it_().answer(A3);
+      it_().skip();
+      it_().answer(A5);
+      it_().answer(A6);
+      it_().answer(A6); // after the end: must not count a second finish
+    } finally {
+      delete g.window;
+    }
+    expect(sent).toEqual([
+      ["interview-start", { interview: ID, resumed: false }],
+      ["interview-skip", { interview: ID, step: 4 }],
+      ["interview-finish", { interview: ID, score: "80-99", rating: "Solid" }],
+    ]);
+    expect(JSON.stringify(sent)).not.toContain("latch");
+  });
+});

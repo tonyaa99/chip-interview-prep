@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { challengeCheckEvent, track } from "./analytics";
 import { challenges, getChallenge, grade, type ExplanationSection, type GradeResult } from "@chip/challenges";
 import { metrics } from "@chip/engine";
 import { Modal } from "./Modal";
@@ -102,6 +103,7 @@ export function ChallengePanel() {
     const r = grade(ch, toCircuit(nodes, edges));
     setResult({ id: ch.id, sig, r });
     recordResult(ch.id, r);
+    track("challenge-check", challengeCheckEvent(ch.id, r));
     if (r.passed) notify.success(r.rating === "optimal" ? `Optimal! ${ch.title} solved in ${r.gateCount} gates.` : `Solved: ${ch.title}.`);
   };
 

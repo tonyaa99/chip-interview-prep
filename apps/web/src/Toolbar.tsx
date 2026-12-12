@@ -1,4 +1,5 @@
 import { Panel, useReactFlow } from "@xyflow/react";
+import { track } from "./analytics";
 import { useEffect, useRef, useState } from "react";
 import { EXAMPLES } from "./examples";
 import { downloadJson } from "./files";
@@ -102,6 +103,7 @@ export function Toolbar() {
     try {
       const snap = deserialize(JSON.parse(await file.text()));
       load(snap.nodes, snap.edges);
+      track("file-open", {});
       notify.success(`Opened ${file.name}`);
     } catch (err) {
       notify.error(err instanceof Error ? `Could not open that file: ${err.message}` : "Could not read that file.");
@@ -140,6 +142,7 @@ export function Toolbar() {
             onClick={() => {
               const s = useStore.getState();
               downloadJson("circuit.json", serialize(s.nodes, s.edges));
+              track("file-save", { mode: s.mode });
               notify.success("Saved circuit.json");
             }}
           />
@@ -149,6 +152,7 @@ export function Toolbar() {
               onPick={(id) => {
                 const ex = EXAMPLES.find((e) => e.id === id);
                 if (ex) {
+                  track("example-load", { example: ex.id });
                   const { nodes, edges } = ex.build();
                   load(nodes, edges);
                 }

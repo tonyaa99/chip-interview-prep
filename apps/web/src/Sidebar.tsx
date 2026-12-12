@@ -1,4 +1,5 @@
 import { useReactFlow } from "@xyflow/react";
+import { track } from "./analytics";
 import { challenges } from "@chip/challenges";
 import { ChallengePanel, LevelList } from "./ChallengePanel";
 import { GateShape } from "./GateShape";
@@ -93,14 +94,17 @@ export function Sidebar() {
         <h1>Logic Lab</h1>
       </div>
       <div className="tabs" role="tablist">
-        <button role="tab" aria-selected={mode === "sandbox"} className={mode === "sandbox" ? "on" : ""} onClick={enterSandbox}>
+        <button role="tab" aria-selected={mode === "sandbox"} className={mode === "sandbox" ? "on" : ""} onClick={() => { track("section-open", { section: "sandbox" }); enterSandbox(); }}>
           Sandbox
         </button>
         <button
           role="tab"
           aria-selected={challenge}
           className={challenge ? "on" : ""}
-          onClick={() => enterChallenge(challengeId ?? challenges[0]!.id)}
+          onClick={() => {
+            track("section-open", { section: "challenges" });
+            enterChallenge(challengeId ?? challenges[0]!.id);
+          }}
         >
           Challenges
         </button>
@@ -108,7 +112,10 @@ export function Sidebar() {
           role="tab"
           aria-selected={interview}
           className={interview ? "on" : ""}
-          onClick={enterInterviewTab}
+          onClick={() => {
+            track("section-open", { section: "interview" });
+            enterInterviewTab();
+          }}
           title="Interview questions (beta): a mock interview that goes deeper as you answer"
         >
           Interview

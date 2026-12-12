@@ -1,3 +1,4 @@
+import { track } from "./analytics";
 import {
   addEdge,
   applyEdgeChanges,
@@ -355,6 +356,7 @@ export const useStore = create<State>((set, get) => {
     enterChallenge: (id) => {
       const ch = getChallenge(id);
       if (!ch) return;
+      track("challenge-start", { level: id });
       const snap = restoreFrom(storageKey("challenge", id)) ?? deserialize(ch.start);
       set({ period: ch.period ?? null }); // so the Timing panel shows the level's real slack
       set({ mode: "challenge", challengeId: id, interviewId: null, allowedTypes: ch.allowedTypes, past: [], future: [], layoutVersion: get().layoutVersion + 1, ...settle(snap.nodes, snap.edges, true) });
