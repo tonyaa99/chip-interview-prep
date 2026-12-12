@@ -75,6 +75,7 @@ export function Canvas() {
   return (
     <div className="canvas" onDragOver={onDragOver} onDrop={onDrop}>
       <ReactFlow
+        proOptions={{ hideAttribution: true }}
         nodes={nodes}
         edges={styledEdges}
         nodeTypes={nodeTypes}
